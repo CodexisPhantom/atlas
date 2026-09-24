@@ -1,0 +1,3 @@
+{
+  "extends": "@atlas/config/tsconfig.base.json"
+}
