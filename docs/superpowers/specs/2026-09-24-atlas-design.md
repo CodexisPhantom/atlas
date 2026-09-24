@@ -79,16 +79,15 @@ Atlas is a personal AI life-ops console: a chat-first assistant with a backgroun
 - Configuration: connector setup (OAuth/IMAP/CalDAV), AI provider keys and model choices, agent autonomy policies, briefing schedules, approval rules.
 - Statistics and insights: inbox volume trends, time-to-reply, task completion, agent activity, sync health.
 - Security: session management, API/app passwords, audit-log browser, connector revoke/re-auth.
-- Also serves as a full responsive daily UI, but its identity is admin + analytics.
 
-**Mobile (PWA) + Desktop (Tauri) — primary daily interaction points**
+**Mobile + Desktop (both Tauri) — primary daily interaction points**
 - Chat with the assistant (streaming; voice input later).
 - Inbox / calendar / tasks / notes browsing and management.
 - Approval flow front-and-center: push notification → tap approve/edit/reject.
 - Briefings, travel cards, reminders with native notifications.
-- Tauri extras: system tray, global hotkey for quick capture, OS-level notifications.
-- Mobile extras: installable PWA, offline shell.
-- **Voice invocation:** "Hey Atlas" wake-word → hands-free interaction (push-to-talk streams speech → server STT → same chat/agent pipeline; approvals by voice: "approve it"). Desktop uses local wake-word detection for privacy; mobile uses OS APIs where available. **Known constraint:** PWA background wake-word is unreliable on iOS — v1 ships push-to-talk + desktop hotword; mobile wake-word is best-effort with upgrade path to a native companion shell.
+- Desktop extras: system tray, global hotkey for quick capture, OS-level notifications.
+- Mobile extras: native iOS/Android builds (Tauri 2), platform push notifications, background-capable wake-word integration.
+- **Voice invocation:** "Hey Atlas" wake-word → hands-free interaction (push-to-talk streams speech → server STT → same chat/agent pipeline; approvals by voice: "approve it"). Desktop uses local wake-word detection for privacy; mobile uses native platform APIs (Tauri plugins) where available, with push-to-talk as the reliable fallback.
 
 **Server (Hono + oRPC) — owns everything**
 - Connector sync engines, mirror DB, AI provider abstraction + agent loop, approval queue, audit log, job scheduler.
@@ -106,7 +105,7 @@ Atlas is a personal AI life-ops console: a chat-first assistant with a backgroun
 **Style:** modular monolith, single server process (existing Better-T-Stack: Hono + oRPC + Drizzle/Postgres). All surfaces are API clients of one typed API.
 
 ```
-Surfaces: Web | Mobile PWA | Tauri | TUI
+Surfaces: Web | Mobile (Tauri) | Desktop (Tauri) | TUI
         └──── oRPC + SSE ────┘
               │
 Server        ▼
@@ -174,7 +173,7 @@ Server        ▼
 | P3 — Agent | Background loop (triage/extract/draft), autonomy settings, TUI approve/capture | Proactive layer live |
 | P4 — Tasks, Notes, Reminders, Contacts | Capture, extraction from mail, recall search | Personal-ops core |
 | P5 — Briefings, Travel, Stats | Morning/evening briefs, extraction records, web dashboards | Insight layer |
-| P6 — Surfaces polish | Tauri tray/hotkey, PWA push, voice push-to-talk + desktop wake-word | Primary-interaction polish |
+| P6 — Surfaces polish | Tauri desktop tray/hotkey, Tauri mobile builds + push, voice push-to-talk + wake-word | Primary-interaction polish |
 | R (roadmap) | Device-management agent, wake-word everywhere, webhook/push sync | Future |
 
 **GitHub Wiki** (clone `atlas.wiki.git`):
