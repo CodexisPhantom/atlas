@@ -90,7 +90,7 @@ Atlas is a personal AI life-ops console: a chat-first assistant with a backgroun
 - **Voice invocation:** "Hey Atlas" wake-word → hands-free interaction (push-to-talk streams speech → server STT → same chat/agent pipeline; approvals by voice: "approve it"). Desktop uses local wake-word detection for privacy; mobile uses native platform APIs (Tauri plugins) where available, with push-to-talk as the reliable fallback.
 
 **Server (Hono + oRPC) — owns everything**
-- Connector sync engines, mirror DB, AI provider abstraction + agent loop, approval queue, audit log, job scheduler.
+- Connector sync engines, mirror DB, AI provider abstraction + agent loop, approval queue, audit log, job scheduler, notification dispatch (Tauri push for mobile, OS notifications for desktop).
 - Single typed API consumed by every surface (SSE/WebSocket for chat streaming and live approval updates).
 - Auth (Better-Auth), provider token vault.
 
@@ -104,8 +104,10 @@ Atlas is a personal AI life-ops console: a chat-first assistant with a backgroun
 
 **Style:** modular monolith, single server process (existing Better-T-Stack: Hono + oRPC + Drizzle/Postgres). All surfaces are API clients of one typed API.
 
+**Frontend:** one SvelteKit codebase, two delivery targets — the **web deployment** ships the admin console (config, stats, security); the **Tauri app** (single codebase, desktop + mobile build targets) ships the primary daily-interaction surface (chat, management, approvals, voice) with native capabilities (tray, hotkey, push, wake-word). Route groups keep the surfaces cleanly split inside the shared package.
+
 ```
-Surfaces: Web | Mobile (Tauri) | Desktop (Tauri) | TUI
+Surfaces: Web (admin) │ Tauri (desktop + mobile builds) │ TUI
         └──── oRPC + SSE ────┘
               │
 Server        ▼
@@ -134,6 +136,7 @@ Server        ▼
 - **AI abstraction:** minimal interface normalizing Anthropic / OpenAI / Google / opencode-go (OpenAI-compatible) wire formats. Model/provider selectable per feature.
 - **Agent loop:** background job pulls new mail → triage → tools produce proposals → proposals land in approval queue (never auto-send). Approval on any surface → server executes provider action → evlog audit entry.
 - **Approvals:** first-class table + SSE channel; every surface renders the same queue (TUI: one-liner approve/reject).
+- **Notifications:** approval/briefing/reminder events fan out server-side — SSE to connected clients, push via APNs/FCM (Tauri mobile plugin), OS notification (desktop), terminal alert (TUI).
 - **Auth:** Better-Auth with real sessions/passwords — surfaces connect remotely, no localhost trust.
 - **Error handling:** connector failures → status page + exponential-backoff retry; LLM failures surfaced in chat as clear errors; agent actions idempotent via proposal IDs so retries never double-send.
 - **Testing:** connector adapters against recorded fixtures; AI adapter contract tests with mocked wire formats; agent-loop integration tests with fake clock; approval-flow e2e.
