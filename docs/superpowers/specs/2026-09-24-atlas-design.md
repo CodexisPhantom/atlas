@@ -10,7 +10,7 @@ Atlas is a personal AI life-ops console: a chat-first assistant with a backgroun
 
 **Interaction model:** main page is chat; dedicated management pages per domain; proactive agent runs behind both.
 
-**Providers:** Gmail (Gmail API), Infomaniak Mail (IMAP), Google Calendar, generic CalDAV. Connector interface abstracted so more providers plug in later.
+**Providers:** Gmail + Infomaniak Mail over a single generic IMAP/SMTP connector (no Gmail OAuth/API — YAGNI), Google Calendar (API — Google has no CalDAV), generic CalDAV. Connector interface abstracted so more providers plug in later.
 
 **Agent autonomy:** draft + approve by default. Nothing leaves without user OK. Autonomy can loosen later per action type.
 
@@ -23,7 +23,7 @@ Atlas is a personal AI life-ops console: a chat-first assistant with a backgroun
 - Agent tools across all domains: search mail, draft/send replies, schedule events, capture tasks/notes, set reminders.
 - Conversation history and pinning; selections from management pages can be injected into chat as context.
 
-**Email** (Gmail + IMAP/Infomaniak)
+**Email** (IMAP — Gmail + Infomaniak)
 - Two-way sync into local mirror (labels, threads, attachment metadata).
 - AI triage: priority/urgency scoring; actionable vs newsletter vs noise.
 - Per-thread summaries; batch inbox passes with suggested actions.
@@ -70,13 +70,13 @@ Atlas is a personal AI life-ops console: a chat-first assistant with a backgroun
 - Full audit log of every agent action via evlog.
 
 **Connectors**
-- Gmail OAuth, generic IMAP, CalDAV, Google Calendar.
+- Generic IMAP/SMTP (covers Gmail + Infomaniak), Google Calendar API, CalDAV.
 - Status page, token re-auth, per-connector enable/disable.
 
 ### 1.2 App responsibilities
 
 **Web (SvelteKit) — control center, config/admin**
-- Configuration: connector setup (OAuth/IMAP/CalDAV), AI provider keys and model choices, agent autonomy policies, briefing schedules, approval rules.
+- Configuration: connector setup (IMAP/SMTP accounts, Google Calendar OAuth, CalDAV), AI provider keys and model choices, agent autonomy policies, briefing schedules, approval rules.
 - Statistics and insights: inbox volume trends, time-to-reply, task completion, agent activity, sync health.
 - Security: session management, API/app passwords, audit-log browser, connector revoke/re-auth.
 
@@ -120,8 +120,8 @@ Server        ▼
 │  ├ Adapters: opencode-go (primary), Anthropic, Google, OpenAI
 │  └ Agent loop: tools → approval gate → act
 ├ Connectors            │ Jobs (scheduler)
-│  ├ Gmail API (OAuth)  │  ├ sync mail/calendar
-│  ├ IMAP (Infomaniak)  │  ├ agent background loop
+│  ├ IMAP/SMTP (Gmail,  │  ├ sync mail/calendar
+│  │   Infomaniak)       │  ├ agent background loop
 │  ├ Google Calendar    │  │   (triage, extract, draft)
 │  └ CalDAV             │  └ briefings, travel extraction
 └───────────┬───────────┘
@@ -130,7 +130,7 @@ Server        ▼
 ```
 
 **Key mechanisms:**
-- **Sync → mirror:** connectors upsert into Postgres. All reads, queries, and AI context come from the mirror; writes (send, create event) go out via provider APIs, then reconcile. Schedule-based sync (1–5 min + on-demand refresh) in v1; push webhooks later.
+- **Sync → mirror:** connectors upsert into Postgres. All reads, queries, and AI context come from the mirror; writes (send, create event) go out via provider APIs/protocols (SMTP, Google Calendar API), then reconcile. Schedule-based sync (1–5 min + on-demand refresh) in v1; push webhooks later.
 - **AI abstraction:** minimal interface normalizing Anthropic / OpenAI / Google / opencode-go (OpenAI-compatible) wire formats. Model/provider selectable per feature.
 - **Agent loop:** background job pulls new mail → triage → tools produce proposals → proposals land in approval queue (never auto-send). Approval on any surface → server executes provider action → evlog audit entry.
 - **Approvals:** first-class table + SSE channel; every surface renders the same queue (TUI: one-liner approve/reject).
@@ -168,7 +168,7 @@ Server        ▼
 | Phase | Scope | Outcome |
 |---|---|---|
 | P0 — Foundations | Auth hardening, AI provider abstraction (opencode-go + 3 adapters), chat skeleton with streaming + tool dispatch, approval queue + SSE, audit log | Chat works, tools land in queue |
-| P1 — Email | Gmail + IMAP connectors, mirror sync, inbox pages, triage, search, draft→approve→send | Core email loop closed |
+| P1 — Email | Generic IMAP/SMTP connector (Gmail + Infomaniak accounts), mirror sync, inbox pages, triage, search, draft→approve→send | Core email loop closed |
 | P2 — Calendar | Google Calendar + CalDAV, views, NL scheduling, prep briefs | Scheduling closed |
 | P3 — Agent | Background loop (triage/extract/draft), autonomy settings, TUI approve/capture | Proactive layer live |
 | P4 — Tasks, Notes, Reminders, Contacts | Capture, extraction from mail, recall search | Personal-ops core |
@@ -197,7 +197,7 @@ Home — vision + page map
 ## 5. Success criteria
 
 - Chat can search mail, draft a reply, and queue it; approval from any surface executes the send and audit-logs it.
-- Gmail + Infomaniak mirrored; inbox pages and search answer in seconds without hitting provider APIs per query.
+- Gmail + Infomaniak mirrored over IMAP; inbox pages and search answer in seconds without hitting provider servers per query.
 - Background agent proposes at least triage + reply drafts with zero unsolicited sends.
 - Morning briefing renders calendar + top mail + due tasks.
 - Spec/plan traceability: every wiki feature page maps to phase issues in Project #13.
