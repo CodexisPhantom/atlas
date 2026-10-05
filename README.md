@@ -1,119 +1,108 @@
-# atlas
+# Atlas
 
-This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack that combines SvelteKit, Hono, ORPC, and more.
+A personal assistant for mail and calendar. You talk to it; it proposes actions; you
+approve them. Nothing is sent without you saying so.
 
-## Features
+**Status: scaffolding only.** Auth, the typed API surface and the Tauri shell work. No
+Atlas feature is implemented yet: no chat, no approvals, no connectors, no agent loop.
 
-- **TypeScript** - For type safety and improved developer experience
-- **SvelteKit** - Web framework for building Svelte apps
-- **TailwindCSS** - Utility-first CSS for rapid UI development
-- **Hono** - Lightweight, performant server framework
-- **oRPC** - End-to-end type-safe APIs with OpenAPI integration
-- **Bun** - Runtime environment
-- **Drizzle** - TypeScript-first ORM
-- **PostgreSQL** - Database engine
-- **Authentication** - Better-Auth
-- **Tauri** - Build native desktop applications
-- **Vite+** - Unified Vite toolchain, workspace task runner, linting, and formatting
+Requirements are in [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md) (French).
+Design documentation is in the [wiki](https://github.com/CodexisPhantom/atlas/wiki),
+submodule at `docs/wiki`.
 
-## Getting Started
+## Stack
 
-First, install the dependencies:
+Bun, SvelteKit, Hono, oRPC, Drizzle with PostgreSQL, Better-Auth, Tauri, OpenTUI, evlog,
+Zod. Vite+ handles linting, formatting and the workspace task runner.
+
+## Getting started
 
 ```bash
 bun install
 ```
 
-## Database Setup
+Set the server environment values in `apps/server/.env`:
 
-This project uses PostgreSQL with Drizzle ORM.
-
-1. Make sure you have a PostgreSQL database set up.
-2. Update your `apps/server/.env` file with your PostgreSQL connection details.
-
-3. Apply the schema to your database:
-
-```bash
-bun run db:push
+```
+DATABASE_URL=postgresql://postgres:password@localhost:5432/atlas
+BETTER_AUTH_SECRET=<32+ chars>
+BETTER_AUTH_URL=http://localhost:3000
+CORS_ORIGIN=http://localhost:5173
 ```
 
-Then, run the development server:
+Then start Postgres and apply the schema:
 
 ```bash
+bun run db:start        # docker compose up -d postgres
+bun run db:push         # apply the Drizzle schema
 bun run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) in your browser to see the web application.
-The API is running at [http://localhost:3000](http://localhost:3000).
+Web runs on <http://localhost:5173>, the API on <http://localhost:3000>.
 
-## Environment Configuration
+To add a field to an environment schema, edit the owning app's `.env.schema` and run
+`bun run env:generate` to regenerate the typed accessor. Schemas are committed; real
+values live in ignored `.env` files.
 
-Each app owns its environment schema in `.env.schema`. Varlock generates `src/env.ts` during installation; run `bun run env:generate` after changing a schema. Commit schemas, and keep secrets in ignored env files or your deployment platform.
-
-Import the generated `ENV` accessor in application code. Shared database and auth packages receive configuration or initialized clients from the application. See [Varlock's monorepo guide](https://varlock.dev/guides/monorepos/).
-
-Bun's automatic env loading is disabled in `bunfig.toml`; the framework integration or server bootstrap loads Varlock. Node deployments must include Varlock and its dependencies alongside the app schema.
-
-Run standalone Node/Bun tools that use Varlock from the owning app directory so they load that app's schema and env files. `env:generate` only generates TypeScript files; it does not initialize environment values in a subsequent command.
-
-## Deployment
-
-### Docker Compose
-
-- Target: server
-- Config: `docker-compose.yml` (app Dockerfiles live in `apps/*/Dockerfile`)
-- Build images: bun run docker:build
-- Start: bun run docker:up
-- Logs: bun run docker:logs
-- Stop: bun run docker:down
-
-Environment variables are read from each app's `.env` file (baked into web builds for public variables) and overridden in `docker-compose.yml` for container networking.
-
-For more details, see the guide on [Deploying with Docker Compose](https://www.better-t-stack.dev/docs/guides/docker).
-
-## Git Hooks and Formatting
-
-- Optional native Vite+ hooks: `bun run hooks:setup`
-- Docs: [Vite+ commit hooks](https://viteplus.dev/guide/commit-hooks)
-- Run checks: `bun run check`
-
-## Project Structure
+## Layout
 
 ```
 atlas/
-├── apps/
-│   ├── web/         # Frontend application (SvelteKit)
-│   └── server/      # Backend API (Hono, ORPC)
-├── packages/
-│   ├── api/         # API layer / business logic
-│   ├── auth/        # Authentication configuration & logic
-│   └── db/          # Database schema & queries
+  apps/
+    web/       SvelteKit frontend, Tauri wrapper in src-tauri/
+    server/    Hono server, oRPC handlers, evlog wiring
+    tui/       OpenTUI terminal client
+  packages/
+    api/       oRPC routers and procedures
+    auth/      Better-Auth factory
+    config/    shared tsconfig
+    db/        Drizzle schema and client
+  docs/
+    cahier-des-charges.md   requirements
+    wiki/                   design wiki (submodule)
 ```
 
-## Available Scripts
+## Commands
 
-- `bun run dev`: Start all applications in development mode
-- `bun run build`: Build all applications
-- `bun run dev:web`: Start only the web application
-- `bun run dev:server`: Start only the server
-- `bun run check-types`: Check TypeScript types across all apps
-- `bun run db:push`: Push schema changes to database
-- `bun run db:generate`: Generate database client/types
-- `bun run db:migrate`: Run database migrations
-- `bun run db:studio`: Open database studio UI
-- `bun run check`: Run Vite+ format/lint checks and workspace TypeScript checks
-- `bun run lint`: Run Vite+ lint checks
-- `bun run format`: Run Vite+ formatting
-- `bun run staged`: Run Vite+ checks against staged files
-- `bun run hooks:setup`: Install Vite+ native Git hooks with `vp config`
-- `cd apps/web && bun run desktop:dev`: Start Tauri desktop app in development
-- `cd apps/web && bun run desktop:build`: Build Tauri desktop app
-- Note: Desktop builds package static web assets. SvelteKit needs a static/export build configuration before desktop packaging will work.
-- `bun run docker:build`: Build the Docker Compose images
-- `bun run docker:up`: Build and start the Docker Compose stack
-- `bun run docker:logs`: Tail logs from the Docker Compose stack
-- `bun run docker:down`: Stop the Docker Compose stack
+Run from the repo root.
 
-## Better Auth Schema Generation
+| Command | Does |
+|---|---|
+| `bun run dev` | all apps |
+| `bun run dev:web` / `dev:server` / `dev:tui` | one app |
+| `bun run build` | all apps |
+| `bun test` | test suite |
+| `bun run check-types` | TypeScript across every package |
+| `bun run lint` / `check` / `format` | Vite+ lint and format |
+| `bun run db:push` / `db:generate` / `db:migrate` / `db:studio` | Drizzle schema workflow |
+| `bun run db:start` / `db:watch` / `db:stop` / `db:down` | Postgres via Docker |
+| `bun run docker:build` / `docker:up` / `docker:logs` / `docker:down` | full stack |
+| `bun run auth:generate` | regenerate the Better-Auth schema after plugin changes |
+| `bun run env:generate` | regenerate typed env accessors |
+| `bun run hooks:setup` | install Vite+ git hooks |
 
-After changing auth plugins or schema options, run `bun run auth:generate` from the project root. The script runs the Better Auth CLI through `varlock run` from the owning app directory, loading the auth instance from `src/services.ts`. Review the schema changes, then use your ORM's migration workflow to apply them.
+From `apps/web`, `bun run desktop:dev` and `desktop:build` drive the Tauri shell. Desktop
+packaging needs a SvelteKit static build configured first; it does not work yet.
+
+## Before calling a change done
+
+```bash
+bun test
+bun run check-types
+bun run lint
+```
+
+`check-types` requires `bun install` to have run in the workspace. No tests exist yet, so
+`bun test` currently passes trivially.
+
+## Docker
+
+`docker-compose.yml` runs the server and Postgres 18. Values come from each app's `.env`,
+with container networking overridden in the compose file.
+
+```
+bun run docker:build
+bun run docker:up
+bun run docker:logs
+bun run docker:down
+```
