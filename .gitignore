@@ -32,6 +32,7 @@ local.db-*
 # Logs
 logs
 .evlog/
+.audit/
 *.log
 npm-debug.log*
 yarn-debug.log*

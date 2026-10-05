@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+
+      # postinstall runs varlock codegen, which produces the gitignored src/env.ts
+      # files that check-types needs.
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # The env schemas mark every key required, so a checkout with no values
+      # cannot typecheck. Examples keep CI honest without touching real secrets.
+      - name: Seed env from examples
+        run: |
+          cp apps/server/.env.example apps/server/.env
+          cp apps/web/.env.example apps/web/.env
+          printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -base64 32)" >> apps/server/.env
+
+      - name: Test
+        run: bun test
+
+      - name: Typecheck
+        run: bun run check-types
+
+      - name: Lint
+        run: bun run lint

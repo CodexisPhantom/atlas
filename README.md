@@ -92,15 +92,24 @@ bun run check-types
 bun run lint
 ```
 
-`check-types` requires `bun install` to have run in the workspace. No tests exist yet, so
-`bun test` currently passes trivially.
+`check-types` needs `bun install` to have run, and it needs real values in each app's
+`.env`. Copy the examples to get started:
+
+```bash
+cp apps/server/.env.example apps/server/.env
+cp apps/web/.env.example apps/web/.env
+```
+
+`bun test` currently **fails**: there are no test files, and the runner exits non-zero when
+it finds none. That is the next thing to fix, and it is deliberate that CI stays strict
+rather than passing on an empty suite. The cahier des charges requires a test per feature.
 
 ## Docker
 
 `docker-compose.yml` runs the server and Postgres 18. Values come from each app's `.env`,
 with container networking overridden in the compose file.
 
-```
+```bash
 bun run docker:build
 bun run docker:up
 bun run docker:logs
