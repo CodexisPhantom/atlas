@@ -56,3 +56,6 @@ coverage
 .cache
 tmp
 temp
+
+# Tool state written outside the project tree
+.~/
