@@ -34,11 +34,25 @@ jobs:
           cp apps/web/.env.example apps/web/.env
           printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -base64 32)" >> apps/server/.env
 
-      - name: Test
-        run: bun test
-
+      # Typecheck and lint run first and are allowed to fail without stopping the
+      # rest, so one broken gate never hides the state of the others.
       - name: Typecheck
+        id: typecheck
         run: bun run check-types
+        continue-on-error: true
 
       - name: Lint
+        id: lint
         run: bun run lint
+        continue-on-error: true
+
+      - name: Test
+        id: test
+        run: bun test
+        continue-on-error: true
+
+      - name: Fail if any gate failed
+        if: >-
+          ${{ failure() || steps.typecheck.outcome == 'failure'
+           || steps.lint.outcome == 'failure' || steps.test.outcome == 'failure' }}
+        run: exit 1
