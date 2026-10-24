@@ -6,7 +6,7 @@ approve them. Nothing is sent without you saying so.
 **Status: scaffolding only.** Auth, the typed API surface and the Tauri shell work. No
 Atlas feature is implemented yet: no chat, no approvals, no connectors, no agent loop.
 
-Requirements are in [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md) (French).
+Requirements are in the [wiki](https://github.com/CodexisPhantom/atlas/wiki/Cahier-des-Charges) (French).
 Design documentation is in the [wiki](https://github.com/CodexisPhantom/atlas/wiki),
 submodule at `wiki`.
 
@@ -57,9 +57,7 @@ atlas/
     auth/      Better-Auth factory
     config/    shared tsconfig
     db/        Drizzle schema and client
-  docs/
-    cahier-des-charges.md   requirements
-    wiki/                   design wiki (submodule)
+  wiki/   design wiki + requirements (submodule)
 ```
 
 ## Commands
