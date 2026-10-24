@@ -8,7 +8,7 @@ Atlas feature is implemented yet: no chat, no approvals, no connectors, no agent
 
 Requirements are in [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md) (French).
 Design documentation is in the [wiki](https://github.com/CodexisPhantom/atlas/wiki),
-submodule at `docs/wiki`.
+submodule at `wiki`.
 
 ## Stack
 
