@@ -8,9 +8,9 @@
     "build": "tsc -b ../../packages/api && vp build",
     "preview": "vp preview",
     "prepare": "svelte-kit sync || echo ''",
-    "check-types": "tsc -b ../../packages/api && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "check-types": "tsc -b ../../packages/api && svelte-kit sync && svelte-check --tsgo --tsconfig ./tsconfig.json",
+    "check": "svelte-kit sync && svelte-check --tsgo --tsconfig ./tsconfig.json",
+    "check:watch": "svelte-kit sync && svelte-check --tsgo --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
@@ -40,7 +40,8 @@
     "svelte": "^5.57.0",
     "svelte-check": "^4.7.6",
     "tailwindcss": "^4.3.3",
-    "typescript": "catalog:",
+    "typescript": "~6.0.0",
+    "@typescript/native": "npm:typescript@7.0.2",
     "vite": "catalog:"
   }
 }
