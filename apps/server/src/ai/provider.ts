@@ -12,8 +12,8 @@ import type {
 
 export type * from "./shared";
 
-const defaultBaseUrls: Record<ProviderName, string | undefined> = {
-  "opencode-go": undefined,
+const defaultBaseUrls: Record<ProviderName, string> = {
+  "opencode-go": "https://opencode.ai/inference/go/openai/v1",
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
   google: "https://generativelanguage.googleapis.com/v1beta",
@@ -50,7 +50,6 @@ export function createProvider(env: AIEnv): AIProvider {
   if (!env.AI_API_KEY) throw new Error("AI_API_KEY is required");
 
   const baseUrl = env.AI_BASE_URL || defaultBaseUrls[provider];
-  if (!baseUrl) throw new Error(`AI_BASE_URL is required for ${provider}`);
 
   const config: ProviderConfig = {
     provider,

@@ -76,9 +76,9 @@ describe("createProvider", () => {
     );
   });
 
-  test("requires AI_BASE_URL for opencode-go", () => {
-    expect(() => createProvider({ ...base, AI_PROVIDER: "opencode-go" })).toThrow(
-      "AI_BASE_URL is required for opencode-go",
+  test("defaults the opencode-go base URL", () => {
+    expect(createProvider({ ...base, AI_PROVIDER: "opencode-go" }).config.baseUrl).toBe(
+      "https://opencode.ai/inference/go/openai/v1",
     );
   });
 
