@@ -35,7 +35,7 @@
     "dev:web": "vp run --filter web dev",
     "dev:tui": "vp run --filter tui dev",
     "dev:server": "vp run --filter server dev",
-    "test": "bun test",
+    "test": "bun test packages && cd apps/server && bun test",
     "db:push": "vp run --filter @atlas/db db:push",
     "db:studio": "vp run --filter @atlas/db db:studio",
     "db:generate": "vp run --filter @atlas/db db:generate",

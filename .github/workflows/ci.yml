@@ -32,7 +32,7 @@ jobs:
         run: |
           cp apps/server/.env.example apps/server/.env
           cp apps/web/.env.example apps/web/.env
-          printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -base64 32)" >> apps/server/.env
+          sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -hex 32)|" apps/server/.env
 
       # Typecheck and lint run first and are allowed to fail without stopping the
       # rest, so one broken gate never hides the state of the others.
@@ -48,7 +48,7 @@ jobs:
 
       - name: Test
         id: test
-        run: bun test
+        run: bun run test
         continue-on-error: true
 
       - name: Fail if any gate failed
