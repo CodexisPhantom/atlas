@@ -29,7 +29,12 @@ export type ProviderConfig = {
   model: string;
   apiKey: string;
   baseUrl: string;
+  /** Stable per conversation. Sent as `x-opencode-session` so opencode Go can route and cache. */
+  sessionId?: string;
 };
+
+/** Providers such as opencode Go reject generic HTTP-library user agents. */
+const USER_AGENT = "atlas/0.1.0";
 
 /**
  * POSTs a streaming request and yields each SSE `data:` payload. Network and HTTP failures
@@ -44,7 +49,7 @@ export async function* postSSE(
   try {
     response = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", ...headers },
+      headers: { "content-type": "application/json", "user-agent": USER_AGENT, ...headers },
       body: JSON.stringify(body),
     });
   } catch (error) {

@@ -33,7 +33,10 @@ export async function* streamOpenAICompatible(
 
   for await (const data of postSSE(
     `${config.baseUrl}/chat/completions`,
-    { authorization: `Bearer ${config.apiKey}` },
+    {
+      authorization: `Bearer ${config.apiKey}`,
+      ...(config.sessionId && { "x-opencode-session": config.sessionId }),
+    },
     body,
   )) {
     if (typeof data !== "string") {
