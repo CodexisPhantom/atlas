@@ -1,11 +1,7 @@
 import type { Database } from "@atlas/db";
-import { relations } from "@atlas/db/relations";
-import { user } from "@atlas/db/schema/auth";
-import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, test } from "bun:test";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
 
+import { createTestDb } from "../test-db";
 import {
   createProposal,
   decide,
@@ -16,15 +12,11 @@ import {
 } from "./service";
 import { InvalidTransitionError } from "./state";
 
-// In-memory Postgres running the committed migrations, so the SQL under test is the real one.
 let db: Database;
 const userId = "u1";
 
 beforeAll(async () => {
-  const pg = drizzle({ client: new PGlite(), relations });
-  await migrate(pg, { migrationsFolder: `${import.meta.dir}/../../../db/src/migrations` });
-  await pg.insert(user).values({ id: userId, name: "Ada", email: "ada@test.dev" });
-  db = pg as unknown as Database;
+  db = await createTestDb(userId);
 });
 
 let keys = 0;
@@ -87,6 +79,20 @@ describe("decide", () => {
     await expect(decide(db, p.id, "intruder", { event: "approve" })).rejects.toThrow(
       "Proposal not found",
     );
+  });
+});
+
+describe("who may decide", () => {
+  test("the AI may edit but not approve or reject", async () => {
+    const p = await proposal();
+    const edited = await decide(db, p.id, userId, { event: "edit", summary: "Better" }, "chat");
+    expect(edited).toMatchObject({ status: "edited", summary: "Better", payload: p.payload });
+    for (const event of ["approve", "reject"] as const) {
+      await expect(decide(db, p.id, userId, { event }, "chat")).rejects.toThrow(
+        "Only the user can approve or reject a proposal",
+      );
+      await expect(decide(db, p.id, userId, { event }, "agent")).rejects.toThrow();
+    }
   });
 });
 

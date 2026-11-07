@@ -1,7 +1,7 @@
 import type { Database } from "@atlas/db";
 import { proposals } from "@atlas/db/schema/proposals";
 import { EventPublisher } from "@orpc/server";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { log } from "evlog";
 
 import { transition } from "./state";
@@ -27,9 +27,13 @@ export class ProposalConflictError extends Error {
   }
 }
 
-function changed(proposal: Proposal, action: string) {
+/** Who triggered a change: the user, or the AI acting through chat or the agent. */
+export type Actor = Proposal["actor"];
+
+function changed(proposal: Proposal, action: string, by: Actor) {
   log.info({
     action: `atlas.${action}`,
+    by,
     proposalId: proposal.id,
     actionType: proposal.actionType,
     status: proposal.status,
@@ -54,7 +58,7 @@ export async function createProposal(db: Database, input: NewProposal): Promise<
     .values(input)
     .onConflictDoNothing({ target: proposals.idempotencyKey })
     .returning();
-  if (created) return changed(created, "PROPOSAL_CREATED");
+  if (created) return changed(created, "PROPOSAL_CREATED", input.actor);
 
   const [existing] = await db
     .select()
@@ -66,7 +70,16 @@ export async function createProposal(db: Database, input: NewProposal): Promise<
   return existing;
 }
 
-async function load(db: Database, id: string, userId: string) {
+export function listProposals(db: Database, userId: string, status?: Proposal["status"]) {
+  return db
+    .select()
+    .from(proposals)
+    .where(and(eq(proposals.userId, userId), status ? eq(proposals.status, status) : undefined))
+    .orderBy(desc(proposals.createdAt))
+    .limit(200);
+}
+
+export async function getProposal(db: Database, id: string, userId: string) {
   const [row] = await db
     .select()
     .from(proposals)
@@ -77,7 +90,7 @@ async function load(db: Database, id: string, userId: string) {
 
 type Decision =
   | { event: "approve" | "reject" }
-  | { event: "edit"; summary?: string; payload: Record<string, unknown> };
+  | { event: "edit"; summary?: string; payload?: Record<string, unknown> };
 
 const auditAction = {
   approve: "PROPOSAL_APPROVED",
@@ -86,28 +99,36 @@ const auditAction = {
 } as const;
 
 /**
- * Applies a user decision. The update only matches the status that was read, so two
- * surfaces acting at once cannot both win.
+ * Applies a decision or an edit. The update only matches the status that was read, so two
+ * surfaces acting at once cannot both win. Only the user may approve or reject.
  */
 export async function decide(
   db: Database,
   id: string,
   userId: string,
   decision: Decision,
+  by: Actor = "user",
 ): Promise<Proposal> {
-  const current = await load(db, id, userId);
+  if (decision.event !== "edit" && by !== "user") {
+    throw new Error("Only the user can approve or reject a proposal");
+  }
+  const current = await getProposal(db, id, userId);
   const status = transition(current.status, decision.event);
   const [updated] = await db
     .update(proposals)
     .set(
       decision.event === "edit"
-        ? { status, payload: decision.payload, summary: decision.summary ?? current.summary }
+        ? {
+            status,
+            payload: decision.payload ?? current.payload,
+            summary: decision.summary ?? current.summary,
+          }
         : { status },
     )
     .where(and(eq(proposals.id, id), eq(proposals.status, current.status)))
     .returning();
   if (!updated) throw new ProposalConflictError();
-  return changed(updated, auditAction[decision.event]);
+  return changed(updated, auditAction[decision.event], by);
 }
 
 /**
@@ -149,7 +170,11 @@ export async function executeProposal(
     update = { status: transition(claimed.status, "fail"), error: (error as Error).message };
   }
   const [done] = await db.update(proposals).set(update).where(eq(proposals.id, id)).returning();
-  return changed(done!, update.status === "executed" ? "PROPOSAL_EXECUTED" : "PROPOSAL_FAILED");
+  return changed(
+    done!,
+    update.status === "executed" ? "PROPOSAL_EXECUTED" : "PROPOSAL_FAILED",
+    "user",
+  );
 }
 
 /** Action executors by action type. Empty until connectors land (send_email in #12). */

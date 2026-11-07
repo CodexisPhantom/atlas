@@ -1,17 +1,39 @@
 import type { ToolCall, ToolDefinition } from "@atlas/ai";
 import type { Database } from "@atlas/db";
+import { proposalStatuses } from "@atlas/db/schema/proposals";
 
-import { createProposal } from "../approvals/service";
+import {
+  createProposal,
+  decide,
+  getProposal,
+  listProposals,
+  type Proposal,
+} from "../approvals/service";
 
 export type Tool = {
   definition: ToolDefinition;
-  /** Must not send anything. Outgoing actions only create a proposal. */
+  /** Must not send anything. Outgoing actions only go through the approval queue. */
   run(args: Record<string, unknown>, call: ToolCall): Promise<unknown>;
 };
 
 export type ChatToolContext = { db: Database; userId: string; sessionId: string };
 
-/** Chat tools. Each one only produces a proposal in the approval queue; nothing is executed. */
+/** What the model sees of a proposal. */
+function view(proposal: Proposal) {
+  const { id, actionType, summary, payload, status, actor, result, error, createdAt } = proposal;
+  return { id, actionType, summary, payload, status, actor, result, error, createdAt };
+}
+
+const asString = (value: unknown) => (typeof value === "string" ? value : undefined);
+const asObject = (value: unknown) =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+/**
+ * Chat tools over the approval queue. The model can create, list, read and edit proposals.
+ * Approving and rejecting stay with the user, so nothing runs without a human decision.
+ */
 export function createChatTools({ db, userId, sessionId }: ChatToolContext): Tool[] {
   return [
     {
@@ -34,21 +56,79 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
         },
       },
       async run(args, call) {
-        const { actionType, summary, payload } = args;
-        if (typeof actionType !== "string" || typeof summary !== "string") {
-          return { error: "actionType and summary must be strings" };
-        }
+        const actionType = asString(args.actionType);
+        const summary = asString(args.summary);
+        if (!actionType || !summary) return { error: "actionType and summary must be strings" };
         const proposal = await createProposal(db, {
           userId,
           actor: "chat",
           actionType,
           summary,
-          payload:
-            payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {},
+          payload: asObject(args.payload) ?? {},
           // A replayed tool call maps to the same proposal.
           idempotencyKey: `chat:${sessionId}:${call.id}`,
         });
-        return { proposalId: proposal.id, status: proposal.status };
+        return view(proposal);
+      },
+    },
+    {
+      definition: {
+        name: "list_proposals",
+        description:
+          "List proposals in the approval queue, newest first. Use it to see what is waiting, " +
+          "what the user approved or rejected, and what executed or failed.",
+        parameters: {
+          type: "object",
+          properties: {
+            status: { type: "string", enum: [...proposalStatuses] },
+          },
+        },
+      },
+      async run(args) {
+        const status = proposalStatuses.find((candidate) => candidate === args.status);
+        const rows = await listProposals(db, userId, status);
+        return { proposals: rows.slice(0, 50).map(view) };
+      },
+    },
+    {
+      definition: {
+        name: "get_proposal",
+        description: "Read one proposal by id, including its payload, status, result and error.",
+        parameters: {
+          type: "object",
+          properties: { id: { type: "string" } },
+          required: ["id"],
+        },
+      },
+      async run(args) {
+        const id = asString(args.id);
+        if (!id) return { error: "id must be a string" };
+        return view(await getProposal(db, id, userId));
+      },
+    },
+    {
+      definition: {
+        name: "edit_proposal",
+        description:
+          "Change the summary or payload of a pending or edited proposal. The user still has " +
+          "to approve it. Approved, rejected, executed and failed proposals cannot be edited.",
+        parameters: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            summary: { type: "string" },
+            payload: { type: "object", description: "Replaces the whole payload" },
+          },
+          required: ["id"],
+        },
+      },
+      async run(args) {
+        const id = asString(args.id);
+        if (!id) return { error: "id must be a string" };
+        const summary = asString(args.summary);
+        const payload = asObject(args.payload);
+        if (!summary && !payload) return { error: "give a new summary or payload" };
+        return view(await decide(db, id, userId, { event: "edit", summary, payload }, "chat"));
       },
     },
   ];

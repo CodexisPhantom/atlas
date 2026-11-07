@@ -1,6 +1,5 @@
-import { proposals, proposalStatuses } from "@atlas/db/schema/proposals";
+import { proposalStatuses } from "@atlas/db/schema/proposals";
 import { ORPCError } from "@orpc/server";
-import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -8,6 +7,7 @@ import {
   decide,
   executeProposal,
   executors,
+  listProposals,
   proposalBus,
   ProposalConflictError,
   ProposalNotFoundError,
@@ -38,17 +38,7 @@ export const approvalsRouter = {
   list: protectedProcedure
     .input(z.object({ status: z.enum(proposalStatuses).optional() }).optional())
     .handler(({ context, input }) =>
-      context.db
-        .select()
-        .from(proposals)
-        .where(
-          and(
-            eq(proposals.userId, context.session.user.id),
-            input?.status ? eq(proposals.status, input.status) : undefined,
-          ),
-        )
-        .orderBy(desc(proposals.createdAt))
-        .limit(200),
+      listProposals(context.db, context.session.user.id, input?.status),
     ),
 
   create: protectedProcedure
