@@ -51,6 +51,7 @@ async function collect(provider: ProviderName, baseUrl = "https://ai.test/v1") {
       { role: "user", content: "Weather in Bern?" },
     ],
     [{ name: "weather", description: "Get weather", parameters: { type: "object" } }],
+    "chat-session-1",
   )) {
     events.push(event);
   }
@@ -110,6 +111,8 @@ describe("openai-compatible", () => {
     expect(await collect("openai")).toEqual(expected);
     expect(calls[0]?.url).toBe("https://ai.test/v1/chat/completions");
     expect(calls[0]?.headers.authorization).toBe("Bearer secret-key");
+    expect(calls[0]?.headers["x-opencode-session"]).toBe("chat-session-1");
+    expect(calls[0]?.headers["user-agent"]).toBe("atlas/0.1.0");
     const body = calls[0]?.body;
     expect(body).toMatchObject({ model: "test-model", stream: true });
     expect(body.tools[0].function.name).toBe("weather");

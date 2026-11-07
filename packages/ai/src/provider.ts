@@ -42,7 +42,11 @@ export type AIEnv = {
 
 export type AIProvider = {
   config: ProviderConfig;
-  streamChat(messages: ChatMessage[], tools?: ToolDefinition[]): AsyncGenerator<StreamEvent>;
+  streamChat(
+    messages: ChatMessage[],
+    tools?: ToolDefinition[],
+    sessionId?: string,
+  ): AsyncGenerator<StreamEvent>;
 };
 
 /** Builds the default provider from env. Throws on missing settings, never logs the key. */
@@ -62,6 +66,7 @@ export function createProvider(env: AIEnv): AIProvider {
   };
   return {
     config,
-    streamChat: (messages, tools = []) => streamChat(messages, tools, config),
+    streamChat: (messages, tools = [], sessionId) =>
+      streamChat(messages, tools, { ...config, sessionId }),
   };
 }

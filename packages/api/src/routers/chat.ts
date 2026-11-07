@@ -103,7 +103,7 @@ export const chatRouter = {
 
       yield* runToolLoop({
         history,
-        streamChat: ai.streamChat,
+        streamChat: (messages, tools) => ai.streamChat(messages, tools, input.sessionId),
         tools: chatTools,
         async saveAssistant(content, toolResults) {
           const [message] = await db
