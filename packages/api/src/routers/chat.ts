@@ -6,7 +6,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
 import { runToolLoop, type ChatEvent } from "../chat/loop";
-import { chatTools } from "../chat/tools";
+import { createChatTools } from "../chat/tools";
 import { protectedProcedure } from "../index";
 
 const SYSTEM_PROMPT =
@@ -104,7 +104,11 @@ export const chatRouter = {
       yield* runToolLoop({
         history,
         streamChat: (messages, tools) => ai.streamChat(messages, tools, input.sessionId),
-        tools: chatTools,
+        tools: createChatTools({
+          db,
+          userId: context.session.user.id,
+          sessionId: input.sessionId,
+        }),
         async saveAssistant(content, toolResults) {
           const [message] = await db
             .insert(chatMessages)

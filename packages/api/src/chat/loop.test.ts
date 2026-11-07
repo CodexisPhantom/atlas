@@ -2,7 +2,14 @@ import type { ChatMessage, StreamEvent } from "@atlas/ai";
 import { describe, expect, test } from "bun:test";
 
 import { runToolLoop, type ChatEvent, type ToolResult } from "./loop";
-import { chatTools } from "./tools";
+import type { Tool } from "./tools";
+
+const chatTools: Tool[] = [
+  {
+    definition: { name: "create_proposal", description: "", parameters: {} },
+    run: async (args, call) => ({ proposal: { ...args, callId: call.id }, status: "pending" }),
+  },
+];
 
 /** Fake model: answers each turn with the next scripted list of events, recording its input. */
 function scripted(turns: StreamEvent[][]) {
@@ -60,12 +67,8 @@ describe("runToolLoop", () => {
     ]);
 
     const result = {
-      proposal: {
-        actionType: "send_email",
-        summary: "Email Marie about Friday",
-        payload: {},
-        status: "pending",
-      },
+      proposal: { ...proposalCall.arguments, callId: "call_1" },
+      status: "pending",
     };
     expect(events).toEqual([
       { type: "tool_call", call: proposalCall, result },
