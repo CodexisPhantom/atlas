@@ -10,6 +10,7 @@ import {
   listProposals,
   proposalBus,
   ProposalConflictError,
+  ProposalForbiddenError,
   ProposalNotFoundError,
   type Proposal,
 } from "../approvals/service";
@@ -26,6 +27,9 @@ async function guard<T>(run: () => Promise<T>): Promise<T> {
   } catch (error) {
     if (error instanceof ProposalNotFoundError) {
       throw new ORPCError("NOT_FOUND", { message: error.message });
+    }
+    if (error instanceof ProposalForbiddenError) {
+      throw new ORPCError("FORBIDDEN", { message: error.message });
     }
     if (error instanceof InvalidTransitionError || error instanceof ProposalConflictError) {
       throw new ORPCError("CONFLICT", { message: error.message });

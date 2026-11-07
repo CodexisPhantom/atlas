@@ -1,7 +1,10 @@
 import type { Database } from "@atlas/db";
 import { beforeAll, describe, expect, test } from "bun:test";
 
+import { mockAudit } from "evlog";
+
 import { decide } from "../approvals/service";
+import { assertOwnSession } from "../routers/chat";
 import { createTestDb } from "../test-db";
 import { createChatTools, type Tool } from "./tools";
 
@@ -72,5 +75,39 @@ describe("chat approval tools", () => {
     await expect(
       get.run({ id: created.id }, { id: "c", name: "get_proposal", arguments: {} }),
     ).rejects.toThrow("Proposal not found");
+  });
+});
+
+describe("chat session ownership", () => {
+  test("a foreign chat session is denied and audited", async () => {
+    const captured = mockAudit();
+    try {
+      await expect(assertOwnSession(db, "someone-elses", userId)).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      captured.assertAudit({
+        action: "atlas.AUTH_DENIED",
+        outcome: "denied",
+        target: { id: "someone-elses", kind: "chat_session" },
+      });
+    } finally {
+      captured.restore();
+    }
+  });
+});
+
+describe("AI reads of a foreign proposal", () => {
+  test("are denied and audited with the agent as actor", async () => {
+    const captured = mockAudit();
+    try {
+      await expect(run("get_proposal", { id: "missing" })).rejects.toThrow("Proposal not found");
+      captured.assertAudit({
+        action: "atlas.AUTH_DENIED",
+        outcome: "denied",
+        actor: { type: "agent", id: "chat" },
+      });
+    } finally {
+      captured.restore();
+    }
   });
 });

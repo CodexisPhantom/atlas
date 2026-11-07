@@ -2,8 +2,10 @@ import type { Database } from "@atlas/db";
 import * as schema from "@atlas/db/schema/auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { betterAuth } from "better-auth";
-import { log } from "evlog";
+import { audit } from "evlog";
 import { APIError } from "better-auth/api";
+
+import { atlasAudit } from "./audit";
 
 export type AuthConfig = {
   BETTER_AUTH_URL: string;
@@ -15,7 +17,14 @@ export type AuthConfig = {
 export async function assertSingleUser(database: Database) {
   const existing = await database.query.user.findFirst({ columns: { id: true } });
   if (existing) {
-    log.warn({ action: "atlas.AUTH_DENIED", reason: "sign-up closed" });
+    audit(
+      atlasAudit.AUTH_DENIED({
+        actor: { type: "user", id: "anonymous" },
+        target: { id: "sign-up" },
+        outcome: "denied",
+        reason: "Sign-up is closed",
+      }),
+    );
     throw new APIError("FORBIDDEN", { message: "Sign-up is closed" });
   }
 }
