@@ -12,6 +12,7 @@
     "auth:generate": "varlock run -- bun x auth@latest generate --config src/services.ts --output ../../packages/db/src/schema/auth.ts --yes"
   },
   "dependencies": {
+    "@atlas/ai": "workspace:*",
     "@atlas/api": "workspace:*",
     "@atlas/auth": "workspace:*",
     "@atlas/db": "workspace:*",

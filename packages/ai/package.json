@@ -1,0 +1,17 @@
+{
+  "name": "@atlas/ai",
+  "type": "module",
+  "exports": {
+    ".": "./src/provider.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "check-types": "tsc -b"
+  },
+  "devDependencies": {
+    "@atlas/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

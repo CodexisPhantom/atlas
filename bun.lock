@@ -20,6 +20,7 @@
     "apps/server": {
       "name": "server",
       "dependencies": {
+        "@atlas/ai": "workspace:*",
         "@atlas/api": "workspace:*",
         "@atlas/auth": "workspace:*",
         "@atlas/db": "workspace:*",
@@ -80,15 +81,25 @@
         "vite": "catalog:",
       },
     },
+    "packages/ai": {
+      "name": "@atlas/ai",
+      "devDependencies": {
+        "@atlas/config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/api": {
       "name": "@atlas/api",
       "dependencies": {
+        "@atlas/ai": "workspace:*",
         "@atlas/auth": "workspace:*",
         "@atlas/db": "workspace:*",
         "@orpc/client": "catalog:",
         "@orpc/openapi": "catalog:",
         "@orpc/server": "catalog:",
         "@orpc/zod": "catalog:",
+        "drizzle-orm": "catalog:",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -150,6 +161,8 @@
     "zod": "^4.6.7",
   },
   "packages": {
+    "@atlas/ai": ["@atlas/ai@workspace:packages/ai"],
+
     "@atlas/api": ["@atlas/api@workspace:packages/api"],
 
     "@atlas/auth": ["@atlas/auth@workspace:packages/auth"],
