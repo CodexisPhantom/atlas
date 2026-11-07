@@ -1,0 +1,126 @@
+import type { ChatMessage } from "@atlas/ai";
+import type { Database } from "@atlas/db";
+import { chatMessages, chatSessions, chatToolCalls } from "@atlas/db/schema/chat";
+import { ORPCError } from "@orpc/server";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+
+import { runToolLoop, type ChatEvent } from "../chat/loop";
+import { chatTools } from "../chat/tools";
+import { protectedProcedure } from "../index";
+
+const SYSTEM_PROMPT =
+  "You are Atlas, a personal assistant. Tools never act directly: an outgoing action " +
+  "becomes a proposal the user must approve. Say so when you create one.";
+
+async function assertOwnSession(db: Database, sessionId: string, userId: string) {
+  const [found] = await db
+    .select({ id: chatSessions.id })
+    .from(chatSessions)
+    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)));
+  if (!found) throw new ORPCError("NOT_FOUND", { message: "Chat session not found" });
+}
+
+async function loadMessages(db: Database, sessionId: string) {
+  const messages = await db
+    .select()
+    .from(chatMessages)
+    .where(eq(chatMessages.sessionId, sessionId))
+    .orderBy(asc(chatMessages.id));
+  const ids = messages.map((message) => message.id);
+  const calls = ids.length
+    ? await db
+        .select()
+        .from(chatToolCalls)
+        .where(inArray(chatToolCalls.messageId, ids))
+        .orderBy(asc(chatToolCalls.id))
+    : [];
+  return messages.map((message) => ({
+    ...message,
+    toolCalls: calls.filter((call) => call.messageId === message.id),
+  }));
+}
+
+/** Rebuilds the provider-neutral history, tool results included. */
+export function toHistory(messages: Awaited<ReturnType<typeof loadMessages>>): ChatMessage[] {
+  const history: ChatMessage[] = [{ role: "system", content: SYSTEM_PROMPT }];
+  for (const message of messages) {
+    if (message.role === "user") {
+      history.push({ role: "user", content: message.content });
+      continue;
+    }
+    history.push({
+      role: "assistant",
+      content: message.content,
+      toolCalls: message.toolCalls.length
+        ? message.toolCalls.map((call) => ({
+            id: call.callId,
+            name: call.name,
+            arguments: call.arguments,
+          }))
+        : undefined,
+    });
+    for (const call of message.toolCalls) {
+      history.push({ role: "tool", toolCallId: call.callId, content: JSON.stringify(call.result) });
+    }
+  }
+  return history;
+}
+
+export const chatRouter = {
+  createSession: protectedProcedure
+    .input(z.object({ title: z.string().max(200).optional() }).optional())
+    .handler(async ({ context, input }) => {
+      const [created] = await context.db
+        .insert(chatSessions)
+        .values({ userId: context.session.user.id, title: input?.title })
+        .returning();
+      return created!;
+    }),
+
+  listMessages: protectedProcedure
+    .input(z.object({ sessionId: z.string() }))
+    .handler(async ({ context, input }) => {
+      await assertOwnSession(context.db, input.sessionId, context.session.user.id);
+      return loadMessages(context.db, input.sessionId);
+    }),
+
+  /** Streams the reply to one user message over SSE (oRPC event iterator). */
+  stream: protectedProcedure
+    .input(z.object({ sessionId: z.string(), content: z.string().trim().min(1).max(20_000) }))
+    .handler(async function* ({ context, input }): AsyncGenerator<ChatEvent> {
+      const { db, ai } = context;
+      await assertOwnSession(db, input.sessionId, context.session.user.id);
+      if (!ai) {
+        yield { type: "error", message: "AI is not configured (set AI_MODEL and AI_API_KEY)" };
+        return;
+      }
+
+      await db
+        .insert(chatMessages)
+        .values({ sessionId: input.sessionId, role: "user", content: input.content });
+      const history = toHistory(await loadMessages(db, input.sessionId));
+
+      yield* runToolLoop({
+        history,
+        streamChat: ai.streamChat,
+        tools: chatTools,
+        async saveAssistant(content, toolResults) {
+          const [message] = await db
+            .insert(chatMessages)
+            .values({ sessionId: input.sessionId, role: "assistant", content })
+            .returning({ id: chatMessages.id });
+          if (!toolResults.length) return;
+          await db.insert(chatToolCalls).values(
+            toolResults.map(({ call, result }) => ({
+              messageId: message!.id,
+              callId: call.id,
+              name: call.name,
+              arguments: call.arguments,
+              result,
+            })),
+          );
+        },
+      });
+    }),
+};

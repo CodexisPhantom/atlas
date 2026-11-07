@@ -1,4 +1,3 @@
-import type { CoercedEnvSchema } from "../env";
 import { streamAnthropic } from "./anthropic";
 import { streamGoogle } from "./google";
 import { streamOpenAICompatible } from "./openai-compatible";
@@ -35,7 +34,12 @@ export function streamChat(
   }
 }
 
-type AIEnv = Pick<CoercedEnvSchema, "AI_PROVIDER" | "AI_MODEL" | "AI_API_KEY" | "AI_BASE_URL">;
+export type AIEnv = {
+  AI_PROVIDER: ProviderName;
+  AI_MODEL?: string;
+  AI_API_KEY?: string;
+  AI_BASE_URL?: string;
+};
 
 export type AIProvider = {
   config: ProviderConfig;
