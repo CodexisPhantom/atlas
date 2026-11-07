@@ -34,7 +34,7 @@ Then start Postgres and apply the schema:
 
 ```bash
 bun run db:start        # docker compose up -d postgres
-bun run db:push         # apply the Drizzle schema
+bun run db:migrate      # apply the Drizzle migrations
 bun run dev
 ```
 
