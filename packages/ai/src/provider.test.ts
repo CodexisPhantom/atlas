@@ -76,12 +76,6 @@ describe("createProvider", () => {
     );
   });
 
-  test("defaults the opencode-go base URL", () => {
-    expect(createProvider({ ...base, AI_PROVIDER: "opencode-go" }).config.baseUrl).toBe(
-      "https://opencode.ai/inference/go/openai/v1",
-    );
-  });
-
   test("defaults the OpenAI base URL", () => {
     expect(createProvider(base).config.baseUrl).toBe("https://api.openai.com/v1");
   });
@@ -113,7 +107,7 @@ describe("openai-compatible", () => {
       ]),
     );
 
-    expect(await collect("opencode-go")).toEqual(expected);
+    expect(await collect("openai")).toEqual(expected);
     expect(calls[0]?.url).toBe("https://ai.test/v1/chat/completions");
     expect(calls[0]?.headers.authorization).toBe("Bearer secret-key");
     const body = calls[0]?.body;

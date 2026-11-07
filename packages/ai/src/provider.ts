@@ -12,7 +12,6 @@ import type {
 export type * from "./shared";
 
 const defaultBaseUrls: Record<ProviderName, string> = {
-  "opencode-go": "https://opencode.ai/inference/go/openai/v1",
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
   google: "https://generativelanguage.googleapis.com/v1beta",

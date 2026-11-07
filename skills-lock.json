@@ -39,12 +39,6 @@
       "skillPath": "skills/hono/SKILL.md",
       "computedHash": "07087a62dcd9a4c43cdb4f12b6a764739c67d49768fc822f702061ef5056e168"
     },
-    "opentui": {
-      "source": "msmps/opentui-skill",
-      "sourceType": "github",
-      "skillPath": "skill/opentui/SKILL.md",
-      "computedHash": "54666216969204fed9763b3093d38789348072a5ff168ca9a6238d1fce5828e7"
-    },
     "review-logging-patterns": {
       "source": "evlog.dev",
       "sourceUrl": "https://www.evlog.dev",

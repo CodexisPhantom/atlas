@@ -13,7 +13,7 @@ type Delta = {
   tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[];
 };
 
-/** OpenAI Chat Completions format, served by OpenAI and opencode-go. */
+/** OpenAI Chat Completions format, served by OpenAI and compatible endpoints. */
 export async function* streamOpenAICompatible(
   messages: ChatMessage[],
   tools: ToolDefinition[],

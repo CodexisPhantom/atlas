@@ -33,7 +33,6 @@
     "staged": "vp staged",
     "hooks:setup": "vp config",
     "dev:web": "vp run --filter web dev",
-    "dev:tui": "vp run --filter tui dev",
     "dev:server": "vp run --filter server dev",
     "test": "bun test packages && cd apps/server && bun test",
     "db:push": "vp run --filter @atlas/db db:push",

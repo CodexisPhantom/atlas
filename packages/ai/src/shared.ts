@@ -22,7 +22,7 @@ export type StreamEvent =
   | { type: "tool_call"; call: ToolCall }
   | { type: "error"; message: string };
 
-export type ProviderName = "opencode-go" | "openai" | "anthropic" | "google";
+export type ProviderName = "openai" | "anthropic" | "google";
 
 export type ProviderConfig = {
   provider: ProviderName;
