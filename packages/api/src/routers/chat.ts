@@ -1,8 +1,10 @@
 import type { ChatMessage } from "@atlas/ai";
 import type { Database } from "@atlas/db";
 import { chatMessages, chatSessions, chatToolCalls } from "@atlas/db/schema/chat";
+import { atlasAudit } from "@atlas/auth/audit";
 import { ORPCError } from "@orpc/server";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { audit } from "evlog";
 import { z } from "zod";
 
 import { runToolLoop, type ChatEvent } from "../chat/loop";
@@ -14,12 +16,23 @@ const SYSTEM_PROMPT =
   "becomes a proposal in the approval queue. You can create, list, read and edit " +
   "proposals; only the user approves or rejects them. Say so when you create or edit one.";
 
-async function assertOwnSession(db: Database, sessionId: string, userId: string) {
+/** A missing or foreign chat session is audited as a denial. */
+export async function assertOwnSession(db: Database, sessionId: string, userId: string) {
   const [found] = await db
     .select({ id: chatSessions.id })
     .from(chatSessions)
     .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)));
-  if (!found) throw new ORPCError("NOT_FOUND", { message: "Chat session not found" });
+  if (!found) {
+    audit(
+      atlasAudit.AUTH_DENIED({
+        actor: { type: "user", id: userId },
+        target: { id: sessionId, kind: "chat_session" },
+        outcome: "denied",
+        reason: "Chat session not found or not owned",
+      }),
+    );
+    throw new ORPCError("NOT_FOUND", { message: "Chat session not found" });
+  }
 }
 
 async function loadMessages(db: Database, sessionId: string) {

@@ -1,5 +1,6 @@
 import type { Database } from "@atlas/db";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { mockAudit } from "evlog";
 
 import { createTestDb } from "../test-db";
 import {
@@ -143,5 +144,98 @@ describe("executeProposal", () => {
     const p = await proposal();
     await decide(db, p.id, userId, { event: "approve" });
     expect((await executeProposal(db, p.id, {})).status).toBe("approved");
+  });
+});
+
+describe("audit trail", () => {
+  let captured: ReturnType<typeof mockAudit>;
+  beforeEach(() => {
+    captured = mockAudit();
+  });
+  afterEach(() => captured.restore());
+
+  test("each step records the actor, the proposal and the outcome", async () => {
+    const p = await proposal();
+    await decide(db, p.id, userId, { event: "edit", summary: "Tuned" }, "chat");
+    await decide(db, p.id, userId, { event: "approve" });
+    await executeProposal(db, p.id, countingExecutor().executors);
+
+    const target = { type: "proposal", id: p.id };
+    const agent = { type: "agent" as const, id: "chat" };
+    const owner = { type: "user" as const, id: userId };
+    captured.assertAudit({
+      action: "atlas.PROPOSAL_CREATED",
+      outcome: "success",
+      actor: agent,
+      target,
+    });
+    captured.assertAudit({
+      action: "atlas.PROPOSAL_EDITED",
+      outcome: "success",
+      actor: agent,
+      target,
+    });
+    captured.assertAudit({
+      action: "atlas.PROPOSAL_APPROVED",
+      outcome: "success",
+      actor: owner,
+      target,
+    });
+    captured.assertAudit({ action: "atlas.PROPOSAL_EXECUTED", outcome: "success", target });
+  });
+
+  test("a failed execution is recorded as a failure with its reason", async () => {
+    const p = await proposal();
+    await decide(db, p.id, userId, { event: "approve" });
+    await executeProposal(
+      db,
+      p.id,
+      countingExecutor(async () => {
+        throw new Error("SMTP down");
+      }).executors,
+    );
+    expect(
+      captured.assertAudit({ action: "atlas.PROPOSAL_FAILED", outcome: "failure" }).reason,
+    ).toBe("SMTP down");
+  });
+
+  test("the AI approving or rejecting is denied and audited", async () => {
+    const p = await proposal();
+    for (const [event, action] of [
+      ["approve", "atlas.PROPOSAL_APPROVED"],
+      ["reject", "atlas.PROPOSAL_REJECTED"],
+    ] as const) {
+      await expect(decide(db, p.id, userId, { event }, "chat")).rejects.toThrow();
+      captured.assertAudit({ action, outcome: "denied", actor: { type: "agent", id: "chat" } });
+    }
+  });
+
+  test("a foreign proposal is denied and audited", async () => {
+    const p = await proposal();
+    await expect(decide(db, p.id, "intruder", { event: "approve" })).rejects.toThrow();
+    captured.assertAudit({
+      action: "atlas.AUTH_DENIED",
+      outcome: "denied",
+      actor: { id: "intruder" },
+      target: { id: p.id, kind: "proposal" },
+    });
+  });
+
+  test("an invalid transition is recorded as a failure", async () => {
+    const p = await proposal();
+    await decide(db, p.id, userId, { event: "reject" });
+    await expect(decide(db, p.id, userId, { event: "approve" })).rejects.toThrow();
+    captured.assertAudit({ action: "atlas.PROPOSAL_APPROVED", outcome: "failure" });
+  });
+
+  test("credentials in an edited payload are redacted from the diff", async () => {
+    const p = await proposal({ payload: { to: "m@x.y", password: "old-secret" } });
+    await decide(db, p.id, userId, {
+      event: "edit",
+      payload: { to: "m@x.y", password: "new-secret" },
+    });
+    const edited = captured.assertAudit({ action: "atlas.PROPOSAL_EDITED" });
+    expect(JSON.stringify(edited.changes)).not.toContain("secret");
+    expect(JSON.stringify(edited.changes)).toContain("[REDACTED]");
   });
 });

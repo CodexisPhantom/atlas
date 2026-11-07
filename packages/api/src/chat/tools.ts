@@ -103,7 +103,7 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
       async run(args) {
         const id = asString(args.id);
         if (!id) return { error: "id must be a string" };
-        return view(await getProposal(db, id, userId));
+        return view(await getProposal(db, id, userId, "chat"));
       },
     },
     {

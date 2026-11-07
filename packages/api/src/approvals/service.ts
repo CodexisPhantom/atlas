@@ -1,10 +1,11 @@
 import type { Database } from "@atlas/db";
 import { proposals } from "@atlas/db/schema/proposals";
 import { EventPublisher } from "@orpc/server";
+import { atlasAudit, type AuditActor } from "@atlas/auth/audit";
 import { and, desc, eq, isNull } from "drizzle-orm";
-import { log } from "evlog";
+import { audit, auditDiff, auditRedactPreset, type AuditInput } from "evlog";
 
-import { transition } from "./state";
+import { InvalidTransitionError, transition } from "./state";
 
 export type Proposal = typeof proposals.$inferSelect;
 
@@ -27,17 +28,46 @@ export class ProposalConflictError extends Error {
   }
 }
 
+/** The AI asked for a decision only the user may take. */
+export class ProposalForbiddenError extends Error {
+  constructor() {
+    super("Only the user can approve or reject a proposal");
+  }
+}
+
 /** Who triggered a change: the user, or the AI acting through chat or the agent. */
 export type Actor = Proposal["actor"];
 
-function changed(proposal: Proposal, action: string, by: Actor) {
-  log.info({
-    action: `atlas.${action}`,
-    by,
-    proposalId: proposal.id,
-    actionType: proposal.actionType,
-    status: proposal.status,
-  });
+type ProposalAction = Exclude<keyof typeof atlasAudit, "_prefix" | "_actions" | "AUTH_DENIED">;
+
+function auditActor(by: Actor, userId: string): AuditActor {
+  return by === "user" ? { type: "user", id: userId } : { type: "agent", id: by };
+}
+
+/** One audit event per proposal action, success or not. */
+function auditProposal(
+  action: ProposalAction,
+  target: Pick<Proposal, "id" | "userId"> & Partial<Proposal>,
+  by: Actor,
+  extra: Pick<AuditInput, "outcome" | "reason" | "changes"> = {},
+) {
+  audit(
+    atlasAudit[action]({
+      actor: auditActor(by, target.userId),
+      target: { id: target.id, actionType: target.actionType, status: target.status },
+      outcome: "success",
+      ...extra,
+    }),
+  );
+}
+
+function changed(
+  proposal: Proposal,
+  action: ProposalAction,
+  by: Actor,
+  changes?: AuditInput["changes"],
+) {
+  auditProposal(action, proposal, by, { changes });
   proposalBus.publish("changed", proposal);
   return proposal;
 }
@@ -79,12 +109,23 @@ export function listProposals(db: Database, userId: string, status?: Proposal["s
     .limit(200);
 }
 
-export async function getProposal(db: Database, id: string, userId: string) {
+/** Reads a proposal of this user. A missing or foreign id is audited as a denial. */
+export async function getProposal(db: Database, id: string, userId: string, by: Actor = "user") {
   const [row] = await db
     .select()
     .from(proposals)
     .where(and(eq(proposals.id, id), eq(proposals.userId, userId)));
-  if (!row) throw new ProposalNotFoundError();
+  if (!row) {
+    audit(
+      atlasAudit.AUTH_DENIED({
+        actor: auditActor(by, userId),
+        target: { id, kind: "proposal" },
+        outcome: "denied",
+        reason: "Proposal not found or not owned",
+      }),
+    );
+    throw new ProposalNotFoundError();
+  }
   return row;
 }
 
@@ -109,11 +150,22 @@ export async function decide(
   decision: Decision,
   by: Actor = "user",
 ): Promise<Proposal> {
+  const action = auditAction[decision.event];
   if (decision.event !== "edit" && by !== "user") {
-    throw new Error("Only the user can approve or reject a proposal");
+    const error = new ProposalForbiddenError();
+    auditProposal(action, { id, userId }, by, { outcome: "denied", reason: error.message });
+    throw error;
   }
-  const current = await getProposal(db, id, userId);
-  const status = transition(current.status, decision.event);
+  const current = await getProposal(db, id, userId, by);
+  let status: Proposal["status"];
+  try {
+    status = transition(current.status, decision.event);
+  } catch (error) {
+    if (error instanceof InvalidTransitionError) {
+      auditProposal(action, current, by, { outcome: "failure", reason: error.message });
+    }
+    throw error;
+  }
   const [updated] = await db
     .update(proposals)
     .set(
@@ -127,8 +179,20 @@ export async function decide(
     )
     .where(and(eq(proposals.id, id), eq(proposals.status, current.status)))
     .returning();
-  if (!updated) throw new ProposalConflictError();
-  return changed(updated, auditAction[decision.event], by);
+  if (!updated) {
+    const error = new ProposalConflictError();
+    auditProposal(action, current, by, { outcome: "failure", reason: error.message });
+    throw error;
+  }
+  const changes =
+    decision.event === "edit"
+      ? auditDiff(
+          { summary: current.summary, payload: current.payload },
+          { summary: updated.summary, payload: updated.payload },
+          { redactPaths: [...(auditRedactPreset.paths ?? [])] },
+        )
+      : undefined;
+  return changed(updated, action, by, changes);
 }
 
 /**
@@ -170,11 +234,13 @@ export async function executeProposal(
     update = { status: transition(claimed.status, "fail"), error: (error as Error).message };
   }
   const [done] = await db.update(proposals).set(update).where(eq(proposals.id, id)).returning();
-  return changed(
-    done!,
-    update.status === "executed" ? "PROPOSAL_EXECUTED" : "PROPOSAL_FAILED",
-    "user",
-  );
+  if (update.status === "executed") return changed(done!, "PROPOSAL_EXECUTED", "user");
+  auditProposal("PROPOSAL_FAILED", done!, "user", {
+    outcome: "failure",
+    reason: done!.error ?? "",
+  });
+  proposalBus.publish("changed", done!);
+  return done!;
 }
 
 /** Action executors by action type. Empty until connectors land (send_email in #12). */

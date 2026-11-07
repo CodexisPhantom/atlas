@@ -15,6 +15,12 @@ export async function createContext({ context }: CreateContextOptions): Promise<
     db,
     session,
     ai,
+    client: {
+      ip:
+        context.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
+        context.req.header("x-real-ip"),
+      userAgent: context.req.header("user-agent"),
+    },
   };
 }
 
