@@ -6,12 +6,13 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
 import { runToolLoop, type ChatEvent } from "../chat/loop";
-import { chatTools } from "../chat/tools";
+import { createChatTools } from "../chat/tools";
 import { protectedProcedure } from "../index";
 
 const SYSTEM_PROMPT =
   "You are Atlas, a personal assistant. Tools never act directly: an outgoing action " +
-  "becomes a proposal the user must approve. Say so when you create one.";
+  "becomes a proposal in the approval queue. You can create, list, read and edit " +
+  "proposals; only the user approves or rejects them. Say so when you create or edit one.";
 
 async function assertOwnSession(db: Database, sessionId: string, userId: string) {
   const [found] = await db
@@ -104,7 +105,11 @@ export const chatRouter = {
       yield* runToolLoop({
         history,
         streamChat: (messages, tools) => ai.streamChat(messages, tools, input.sessionId),
-        tools: chatTools,
+        tools: createChatTools({
+          db,
+          userId: context.session.user.id,
+          sessionId: input.sessionId,
+        }),
         async saveAssistant(content, toolResults) {
           const [message] = await db
             .insert(chatMessages)

@@ -66,7 +66,7 @@ async function runTool(tools: Tool[], call: ToolCall): Promise<unknown> {
   const tool = tools.find((candidate) => candidate.definition.name === call.name);
   if (!tool) return { error: `Unknown tool "${call.name}"` };
   try {
-    return await tool.run(call.arguments);
+    return await tool.run(call.arguments, call);
   } catch (error) {
     return { error: (error as Error).message };
   }

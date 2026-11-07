@@ -18,10 +18,12 @@
     "@orpc/server": "catalog:",
     "@orpc/zod": "catalog:",
     "drizzle-orm": "catalog:",
+    "evlog": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@atlas/config": "workspace:*",
+    "@electric-sql/pglite": "^0.5.15",
     "typescript": "catalog:"
   }
 }
