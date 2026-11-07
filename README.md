@@ -12,7 +12,7 @@ submodule at `wiki`.
 
 ## Stack
 
-Bun, SvelteKit, Hono, oRPC, Drizzle with PostgreSQL, Better-Auth, Tauri, OpenTUI, evlog,
+Bun, SvelteKit, Hono, oRPC, Drizzle with PostgreSQL, Better-Auth, Tauri, evlog,
 Zod. Vite+ handles linting, formatting and the workspace task runner.
 
 ## Getting started
@@ -51,7 +51,6 @@ atlas/
   apps/
     web/       SvelteKit frontend, Tauri wrapper in src-tauri/
     server/    Hono server, oRPC handlers, evlog wiring
-    tui/       OpenTUI terminal client
   packages/
     api/       oRPC routers and procedures
     auth/      Better-Auth factory
@@ -67,7 +66,7 @@ Run from the repo root.
 | Command | Does |
 |---|---|
 | `bun run dev` | all apps |
-| `bun run dev:web` / `dev:server` / `dev:tui` | one app |
+| `bun run dev:web` / `dev:server` | one app |
 | `bun run build` | all apps |
 | `bun test` | test suite |
 | `bun run check-types` | TypeScript across every package |
