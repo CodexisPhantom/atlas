@@ -26,6 +26,7 @@ Set the server environment values in `apps/server/.env`:
 ```
 DATABASE_URL=postgresql://postgres:password@localhost:5432/atlas
 BETTER_AUTH_SECRET=<32+ chars>
+ENCRYPTION_KEY=<base64, 32 bytes> # generate with: openssl rand -base64 32
 BETTER_AUTH_URL=http://localhost:3000
 CORS_ORIGIN=http://localhost:5173
 ```

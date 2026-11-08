@@ -13,8 +13,12 @@ import { cors } from "hono/cors";
 
 import { createAuditSink } from "./audit";
 import { createContext } from "./context";
+import { encryptionKey } from "./encryption";
 import { desktopOrigins, ENV } from "./env.server";
 import { auth } from "./services";
+
+// Fail fast at boot on a missing or malformed key.
+encryptionKey();
 
 const devDrain = process.env.NODE_ENV === "production" ? undefined : createFsDrain();
 const auditSink = createAuditSink(".audit");
