@@ -33,6 +33,7 @@ jobs:
           cp apps/server/.env.example apps/server/.env
           cp apps/web/.env.example apps/web/.env
           sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -hex 32)|" apps/server/.env
+          sed -i "s|^ENCRYPTION_KEY=.*|ENCRYPTION_KEY=$(openssl rand -base64 32)|" apps/server/.env
 
       # Typecheck and lint run first and are allowed to fail without stopping the
       # rest, so one broken gate never hides the state of the others.

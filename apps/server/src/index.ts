@@ -13,8 +13,11 @@ import { cors } from "hono/cors";
 
 import { createAuditSink } from "./audit";
 import { createContext } from "./context";
+import { assertEncryptionKey } from "./encryption";
 import { desktopOrigins, ENV } from "./env.server";
 import { auth } from "./services";
+
+assertEncryptionKey();
 
 const devDrain = process.env.NODE_ENV === "production" ? undefined : createFsDrain();
 const auditSink = createAuditSink(".audit");
