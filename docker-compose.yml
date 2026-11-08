@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:18
+    image: pgvector/pgvector:pg18
     container_name: atlas-postgres
     environment:
       POSTGRES_DB: atlas
