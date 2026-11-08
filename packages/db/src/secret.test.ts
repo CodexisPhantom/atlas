@@ -3,8 +3,8 @@ import { randomBytes } from "node:crypto";
 
 import { decryptSecret, encryptSecret, parseEncryptionKey } from "./secret";
 
-function testKey(seed = 1): Uint8Array {
-  return new Uint8Array(randomBytes(32).map((b, i) => (b + seed + i) & 0xff));
+function testKey(): Uint8Array {
+  return new Uint8Array(randomBytes(32));
 }
 
 function b64(bytes: Uint8Array): string {
@@ -20,7 +20,7 @@ describe("secret", () => {
   });
 
   test("same plaintext encrypts differently, both decrypt", () => {
-    const key = testKey(2);
+    const key = testKey();
     const a = encryptSecret("same", key);
     const b = encryptSecret("same", key);
     expect(a).not.toBe(b);
@@ -29,7 +29,7 @@ describe("secret", () => {
   });
 
   test("tampered ciphertext byte and tampered tag throw", () => {
-    const key = testKey(3);
+    const key = testKey();
     const payload = encryptSecret("tamper me", key);
     const [v, iv, tag, ct] = payload.split(".") as [string, string, string, string];
     const ctBuf = Buffer.from(ct, "base64url");
@@ -43,12 +43,12 @@ describe("secret", () => {
   });
 
   test("wrong key throws", () => {
-    const payload = encryptSecret("secret", testKey(4));
-    expect(() => decryptSecret(payload, testKey(5))).toThrow();
+    const payload = encryptSecret("secret", testKey());
+    expect(() => decryptSecret(payload, testKey())).toThrow();
   });
 
   test("malformed payloads throw", () => {
-    const key = testKey(6);
+    const key = testKey();
     expect(() => decryptSecret("only.two", key)).toThrow();
     expect(() => decryptSecret("a.b.c.d.e", key)).toThrow();
     expect(() => decryptSecret("v1.!!!.!!!.!!!", key)).toThrow();
@@ -56,7 +56,7 @@ describe("secret", () => {
   });
 
   test("ciphertext does not contain plaintext", () => {
-    const key = testKey(7);
+    const key = testKey();
     const plaintext = "super-secret-plaintext-value";
     expect(encryptSecret(plaintext, key)).not.toContain(plaintext);
   });
@@ -82,5 +82,21 @@ describe("secret", () => {
     expect(() => decryptSecret("v1.eA.eA.eA", new Uint8Array(16))).toThrow(
       "encryption key must be 32 bytes",
     );
+  });
+
+  test("wrong-length iv or tag throws", () => {
+    const key = testKey();
+    const [v, iv, tag, ct] = encryptSecret("x", key).split(".") as [string, string, string, string];
+    const short = (part: string) => Buffer.from(part, "base64url").subarray(1).toString("base64url");
+    expect(() => decryptSecret(`${v}.${short(iv)}.${tag}.${ct}`, key)).toThrow("malformed");
+    expect(() => decryptSecret(`${v}.${iv}.${short(tag)}.${ct}`, key)).toThrow("malformed");
+  });
+
+  test("aad binds ciphertext to its context", () => {
+    const key = testKey();
+    const payload = encryptSecret("pw", key, "mail_accounts:1:password");
+    expect(decryptSecret(payload, key, "mail_accounts:1:password")).toBe("pw");
+    expect(() => decryptSecret(payload, key, "mail_accounts:2:password")).toThrow();
+    expect(() => decryptSecret(payload, key)).toThrow();
   });
 });

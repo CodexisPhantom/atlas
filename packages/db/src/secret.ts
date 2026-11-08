@@ -6,27 +6,14 @@ const VERSION = "v1";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-/** Parses a base64 ENCRYPTION_KEY. Throws if missing, non-base64, or not exactly 32 bytes. */
+/** Parses a base64 ENCRYPTION_KEY. Throws if missing, non-canonical base64, or not exactly 32 bytes. */
 export function parseEncryptionKey(value: string | undefined): Uint8Array {
   if (value === undefined || value === "") {
     throw new Error("ENCRYPTION_KEY is required");
   }
-  // Canonical base64 for 32 bytes: 44 chars ending with "=" (43 data chars + pad),
-  // openssl rand -base64 32 always produces this form.
-  if (!/^[A-Za-z0-9+/]{43}=$/.test(value) && !/^[A-Za-z0-9+/]{44}$/.test(value)) {
-    throw new Error("ENCRYPTION_KEY must be a base64-encoded 32-byte key");
-  }
-  let bytes: Buffer;
-  try {
-    bytes = Buffer.from(value, "base64");
-  } catch {
-    throw new Error("ENCRYPTION_KEY must be a base64-encoded 32-byte key");
-  }
-  if (bytes.length !== ENCRYPTION_KEY_BYTES) {
-    throw new Error("ENCRYPTION_KEY must be a base64-encoded 32-byte key");
-  }
-  // Reject non-canonical encodings: decoding then re-encoding must round-trip.
-  if (bytes.toString("base64") !== value) {
+  // Buffer.from silently skips invalid characters, so require a canonical round-trip.
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.length !== ENCRYPTION_KEY_BYTES || bytes.toString("base64") !== value) {
     throw new Error("ENCRYPTION_KEY must be a base64-encoded 32-byte key");
   }
   return new Uint8Array(bytes);
@@ -38,36 +25,30 @@ function assertKeyLength(key: Uint8Array): void {
   }
 }
 
-function toB64url(bytes: Uint8Array | Buffer): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-
 function fromB64url(part: string): Buffer {
-  if (part === "" || !/^[A-Za-z0-9_-]+$/.test(part)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(part)) {
     throw new Error("decryptSecret: malformed ciphertext");
   }
-  try {
-    return Buffer.from(part, "base64url");
-  } catch {
-    throw new Error("decryptSecret: malformed ciphertext");
-  }
+  return Buffer.from(part, "base64url");
 }
 
-/** AES-256-GCM. Returns "v1.<iv b64url>.<tag b64url>.<ciphertext b64url>". */
-export function encryptSecret(plaintext: string, key: Uint8Array): string {
+/**
+ * AES-256-GCM. Returns "v1.<iv b64url>.<tag b64url>.<ciphertext b64url>".
+ * `aad` binds the ciphertext to its context (e.g. "mail_accounts:<id>:password");
+ * decryption must pass the same value, so a ciphertext copied to another row fails.
+ */
+export function encryptSecret(plaintext: string, key: Uint8Array, aad = ""): string {
   assertKeyLength(key);
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", Buffer.from(key), iv);
+  cipher.setAAD(Buffer.from(aad, "utf8"));
   const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  if (tag.length !== TAG_BYTES) {
-    throw new Error("encryption failed");
-  }
-  return `${VERSION}.${toB64url(iv)}.${toB64url(tag)}.${toB64url(ciphertext)}`;
+  const parts = [iv, cipher.getAuthTag(), ciphertext].map((b) => b.toString("base64url"));
+  return `${VERSION}.${parts.join(".")}`;
 }
 
-/** Throws a generic error on malformed input, wrong version, or failed authentication. */
-export function decryptSecret(payload: string, key: Uint8Array): string {
+/** Throws a generic error on malformed input, wrong version, wrong key/aad, or tampering. */
+export function decryptSecret(payload: string, key: Uint8Array, aad = ""): string {
   assertKeyLength(key);
   const parts = payload.split(".");
   if (parts.length !== 4) {
@@ -85,12 +66,10 @@ export function decryptSecret(payload: string, key: Uint8Array): string {
   }
   try {
     const decipher = createDecipheriv("aes-256-gcm", Buffer.from(key), iv);
+    decipher.setAAD(Buffer.from(aad, "utf8"));
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
-  } catch (err) {
-    if (err instanceof Error && err.message.startsWith("decryptSecret:")) {
-      throw err;
-    }
+  } catch {
     throw new Error("decryptSecret: authentication failed");
   }
 }
