@@ -104,7 +104,7 @@ rather than passing on an empty suite. The cahier des charges requires a test pe
 
 ## Docker
 
-`docker-compose.yml` runs the server and Postgres 18. Values come from each app's `.env`,
+`docker-compose.yml` runs the server and Postgres 18 with pgvector (`pgvector/pgvector:pg18`). Values come from each app's `.env`,
 with container networking overridden in the compose file.
 
 ```bash
