@@ -1,5 +1,10 @@
-import type { MailProvider } from "@atlas/db/schema/mail";
-import { ImapFlow, type FetchMessageObject, type MessageAddressObject } from "imapflow";
+import type { MailAttachment, MailProvider } from "@atlas/db/schema/mail";
+import {
+  ImapFlow,
+  type FetchMessageObject,
+  type MessageAddressObject,
+  type MessageStructureObject,
+} from "imapflow";
 import nodemailer from "nodemailer";
 
 /** `implicit` TLS from the first byte, `starttls` required upgrade, `off` cleartext (local tests only). */
@@ -23,7 +28,14 @@ export type MailConnectionConfig = {
   auth: { user: string; pass: string };
 };
 
-export type MailFolder = { path: string; name: string; delimiter: string; specialUse?: string };
+export type MailFolder = {
+  path: string;
+  name: string;
+  delimiter: string;
+  specialUse?: string;
+  /** False for pure containers such as Gmail's `[Gmail]`. */
+  selectable: boolean;
+};
 
 /** Where a folder sync stopped. A changed `uidValidity` means every UID is new again. */
 export type MailCursor = { uidValidity: string; lastUid: number; highestModseq?: string };
@@ -46,6 +58,8 @@ export type MailHeader = {
   /** Gmail labels. Empty elsewhere. */
   labels: string[];
   size?: number;
+  /** Parts that are attachments. Metadata only, nothing is downloaded. */
+  attachments: MailAttachment[];
 };
 
 export type MailChanges = {
@@ -73,6 +87,8 @@ export type SentMail = { messageId: string; accepted: string[]; rejected: string
 export interface MailConnector {
   listFolders(): Promise<MailFolder[]>;
   fetchChanges(folder: string, cursor: MailCursor | null): Promise<MailChanges>;
+  /** Every UID now in the folder. A mirrored UID missing here was expunged. */
+  listUids(folder: string): Promise<number[]>;
   /** Raw RFC 822 source, or null when the UID no longer exists. */
   fetchBody(folder: string, uid: number): Promise<Buffer | null>;
   send(mail: OutgoingMail): Promise<SentMail>;
@@ -95,6 +111,15 @@ export function mailErrorMessage(error: unknown): string {
 const addresses = (list?: MessageAddressObject[]): MailAddress[] =>
   (list ?? []).map(({ name, address }) => ({ name, address }));
 
+/** Walks the MIME tree. A part is an attachment when so marked or when it carries a filename. */
+function attachmentsOf(node?: MessageStructureObject): MailAttachment[] {
+  if (!node) return [];
+  if (node.childNodes?.length) return node.childNodes.flatMap(attachmentsOf);
+  const filename = node.dispositionParameters?.filename ?? node.parameters?.name;
+  if (node.disposition?.toLowerCase() !== "attachment" && !filename) return [];
+  return [{ partId: node.part ?? "1", filename, contentType: node.type, size: node.size }];
+}
+
 function toHeader(message: FetchMessageObject): MailHeader {
   const envelope = message.envelope;
   const date = envelope?.date ?? message.internalDate;
@@ -112,6 +137,7 @@ function toHeader(message: FetchMessageObject): MailHeader {
     flags: [...(message.flags ?? [])],
     labels: [...(message.labels ?? [])],
     size: message.size,
+    attachments: attachmentsOf(message.bodyStructure),
   };
 }
 
@@ -131,11 +157,12 @@ export async function openMailConnector(config: MailConnectionConfig): Promise<M
   return {
     async listFolders() {
       const list = await imap.list();
-      return list.map(({ path, name, delimiter, specialUse }) => ({
+      return list.map(({ path, name, delimiter, specialUse, flags }) => ({
         path,
         name,
         delimiter,
         specialUse,
+        selectable: !flags.has("\\Noselect") && !flags.has("\\NonExistent"),
       }));
     },
 
@@ -167,6 +194,7 @@ export async function openMailConnector(config: MailConnectionConfig): Promise<M
               size: true,
               threadId: true,
               labels: true,
+              bodyStructure: true,
             },
             { uid: true, changedSince },
           );
@@ -178,6 +206,15 @@ export async function openMailConnector(config: MailConnectionConfig): Promise<M
 
         const maxUid = Math.max(lastUid, ...messages.map((m) => m.uid));
         return { messages, reset, cursor: { uidValidity, lastUid: maxUid, highestModseq } };
+      } finally {
+        lock.release();
+      }
+    },
+
+    async listUids(folder) {
+      const lock = await imap.getMailboxLock(folder, { readOnly: true });
+      try {
+        return (await imap.search({ all: true }, { uid: true })) || [];
       } finally {
         lock.release();
       }

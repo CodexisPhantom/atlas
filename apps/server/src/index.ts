@@ -15,10 +15,12 @@ import { createAuditSink } from "./audit";
 import { createContext } from "./context";
 import { encryptionKey } from "./encryption";
 import { desktopOrigins, ENV } from "./env.server";
-import { auth } from "./services";
+import { startMailSync } from "./mail-sync";
+import { auth, db } from "./services";
 
 // Fail fast at boot on a missing or malformed key.
-encryptionKey();
+const key = encryptionKey();
+if (process.env.NODE_ENV !== "test") startMailSync(db, key);
 
 const devDrain = process.env.NODE_ENV === "production" ? undefined : createFsDrain();
 const auditSink = createAuditSink(".audit");

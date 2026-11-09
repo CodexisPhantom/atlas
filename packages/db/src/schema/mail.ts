@@ -1,4 +1,13 @@
-import { boolean, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+} from "drizzle-orm/pg-core";
 
 import { user } from "./auth";
 
@@ -46,4 +55,106 @@ export const mailAccounts = pgTable(
       .notNull(),
   },
   (table) => [index("mail_accounts_userId_idx").on(table.userId)],
+);
+
+/**
+ * Where the last sync of one folder stopped. Written only when the cursor moves, so an
+ * unchanged folder leaves this row alone.
+ */
+export const syncState = pgTable(
+  "sync_state",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: "cascade" }),
+    folder: text("folder").notNull(),
+    uidValidity: text("uid_validity").notNull(),
+    lastUid: integer("last_uid").notNull(),
+    /** Text: a CONDSTORE modseq is 64-bit. */
+    highestModseq: text("highest_modseq"),
+    lastRunAt: timestamp("last_run_at").notNull(),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (table) => [unique("sync_state_account_folder_uq").on(table.accountId, table.folder)],
+);
+
+/** A conversation as mirrored from the provider. */
+export const mailThreads = pgTable(
+  "mail_threads",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: "cascade" }),
+    /** Provider thread id, else the root Message-ID. */
+    externalId: text("external_id").notNull(),
+    subject: text("subject"),
+    lastMessageAt: timestamp("last_message_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (table) => [unique("mail_threads_account_external_uq").on(table.accountId, table.externalId)],
+);
+
+export type MailParty = { name?: string; address?: string };
+export type MailAttachment = {
+  partId: string;
+  filename?: string;
+  contentType: string;
+  size?: number;
+};
+
+/** One message's headers, flags, labels and attachment metadata. No body. */
+export const mailMessages = pgTable(
+  "mail_messages",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => mailAccounts.id, { onDelete: "cascade" }),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => mailThreads.id, { onDelete: "cascade" }),
+    /** Provider email id, else `folder:uidValidity:uid`. */
+    externalId: text("external_id").notNull(),
+    folder: text("folder").notNull(),
+    uid: integer("uid").notNull(),
+    uidValidity: text("uid_validity").notNull(),
+    messageId: text("message_id"),
+    inReplyTo: text("in_reply_to"),
+    subject: text("subject"),
+    from: jsonb("from").$type<MailParty[]>().notNull(),
+    to: jsonb("to").$type<MailParty[]>().notNull(),
+    cc: jsonb("cc").$type<MailParty[]>().notNull(),
+    date: timestamp("date"),
+    flags: text("flags").array().notNull(),
+    labels: text("labels").array().notNull(),
+    size: integer("size"),
+    attachments: jsonb("attachments").$type<MailAttachment[]>().notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (table) => [
+    unique("mail_messages_account_external_uq").on(table.accountId, table.externalId),
+    index("mail_messages_threadId_idx").on(table.threadId),
+    index("mail_messages_account_folder_idx").on(table.accountId, table.folder),
+  ],
 );

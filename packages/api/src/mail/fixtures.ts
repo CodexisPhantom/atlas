@@ -18,6 +18,8 @@ export type FixtureMessage = {
   from: [name: string, address: string];
   to: [name: string, address: string];
   messageId: string;
+  inReplyTo?: string;
+  attachments?: { filename: string; contentType: [type: string, subtype: string]; size: number }[];
   body: string;
 };
 
@@ -70,6 +72,9 @@ export const imapFixtures: Record<MailProvider, ImapFixture> = {
         from: ["SWISS", "noreply@swiss.com"],
         to: ["Ada", "ada@gmail.com"],
         messageId: "<lx318@swiss.com>",
+        attachments: [
+          { filename: "boarding-pass.pdf", contentType: ["APPLICATION", "PDF"], size: 48213 },
+        ],
       }),
       message({
         uid: 4102,
@@ -108,6 +113,9 @@ export const imapFixtures: Record<MailProvider, ImapFixture> = {
         from: ["Infomaniak", "billing@infomaniak.com"],
         to: ["Ada", "ada@ik.me"],
         messageId: "<invoice-11@infomaniak.com>",
+        attachments: [
+          { filename: "facture-11.pdf", contentType: ["APPLICATION", "PDF"], size: 20511 },
+        ],
       }),
       message({
         uid: 13,
@@ -131,7 +139,19 @@ const address = ([name, addr]: [string, string]) => {
 
 function envelope(m: FixtureMessage): string {
   const from = address(m.from);
-  return `(${quote(new Date(m.date).toUTCString())} ${quote(m.subject)} ${from} ${from} ${from} ${address(m.to)} NIL NIL NIL ${quote(m.messageId)})`;
+  const inReplyTo = m.inReplyTo ? quote(m.inReplyTo) : "NIL";
+  return `(${quote(new Date(m.date).toUTCString())} ${quote(m.subject)} ${from} ${from} ${from} ${address(m.to)} NIL NIL ${inReplyTo} ${quote(m.messageId)})`;
+}
+
+/** BODYSTRUCTURE: one text part, or multipart/mixed with the attachments after it. */
+function bodyStructure(m: FixtureMessage): string {
+  const text = `("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" ${Buffer.byteLength(m.body)} 1 NIL NIL NIL)`;
+  if (!m.attachments?.length) return text;
+  const parts = m.attachments.map(
+    (a) =>
+      `(${quote(a.contentType[0])} ${quote(a.contentType[1])} ("NAME" ${quote(a.filename)}) NIL NIL "BASE64" ${a.size} NIL ("ATTACHMENT" ("FILENAME" ${quote(a.filename)})) NIL)`,
+  );
+  return `(${text}${parts.join("")} "MIXED" ("BOUNDARY" "fixture") NIL NIL)`;
 }
 
 /** Parses "1:*", "5", "3:7" or comma lists against the folder's UIDs. */
@@ -150,13 +170,21 @@ type ImapState = { buffer: string; selected: boolean; pendingAuth?: string };
 
 export type FakeServer = { port: number; stop(): void };
 
-/** Accepts `user`/`pass`, rejects anything else with AUTHENTICATIONFAILED like both providers. */
+/** A deep copy, so a test can mutate its messages without touching the shared fixture. */
+export const cloneFixture = (provider: MailProvider): ImapFixture =>
+  structuredClone(imapFixtures[provider]);
+
+/**
+ * Accepts `user`/`pass`, rejects anything else with AUTHENTICATIONFAILED like both providers.
+ * Reads `fixture.messages` on every command, so a test can add, re-flag (bump `modseq`) or
+ * remove a message between syncs.
+ */
 export function startFakeImap(
   fixture: ImapFixture,
   credentials: { user: string; pass: string },
 ): FakeServer {
-  const maxUid = Math.max(...fixture.messages.map((m) => m.uid));
-  const highestModseq = Math.max(...fixture.messages.map((m) => m.modseq));
+  const maxUid = () => Math.max(0, ...fixture.messages.map((m) => m.uid));
+  const highestModseq = () => Math.max(0, ...fixture.messages.map((m) => m.modseq));
 
   const authOk = (b64: string) => {
     const [, user, pass] = Buffer.from(b64, "base64").toString("utf8").split("\0");
@@ -169,6 +197,7 @@ export function startFakeImap(
     if (/INTERNALDATE/.test(items)) parts.push(`INTERNALDATE ${quote(m.date)}`);
     if (/RFC822\.SIZE/.test(items)) parts.push(`RFC822.SIZE ${Buffer.byteLength(m.body)}`);
     if (/ENVELOPE/.test(items)) parts.push(`ENVELOPE ${envelope(m)}`);
+    if (/BODYSTRUCTURE/.test(items)) parts.push(`BODYSTRUCTURE ${bodyStructure(m)}`);
     if (m.threadId && /X-GM-THRID/.test(items)) parts.push(`X-GM-THRID ${m.threadId}`);
     if (m.emailId && /X-GM-MSGID/.test(items)) parts.push(`X-GM-MSGID ${m.emailId}`);
     if (m.labels && /X-GM-LABELS/.test(items)) {
@@ -247,8 +276,8 @@ export function startFakeImap(
           `* ${fixture.messages.length} EXISTS`,
           "* 0 RECENT",
           `* OK [UIDVALIDITY ${fixture.uidValidity}] UIDs valid.`,
-          `* OK [UIDNEXT ${maxUid + 1}] Predicted next UID.`,
-          `* OK [HIGHESTMODSEQ ${highestModseq}] Highest`,
+          `* OK [UIDNEXT ${maxUid() + 1}] Predicted next UID.`,
+          `* OK [HIGHESTMODSEQ ${highestModseq()}] Highest`,
           `${tag} OK [READ-ONLY] ${command} completed`,
         ];
       case "UID FETCH": {
@@ -256,11 +285,16 @@ export function startFakeImap(
         const items = itemParts.join(" ").toUpperCase();
         const since = /CHANGEDSINCE (\d+)/.exec(items);
         const lines = fixture.messages
-          .filter((m) => inRange(set, m.uid, maxUid))
+          .filter((m) => inRange(set, m.uid, maxUid()))
           .filter((m) => !since || m.modseq > Number(since[1]))
           .map((m) => fetchLine(m, items));
         return [...lines, `${tag} OK Success`];
       }
+      case "UID SEARCH":
+        return [
+          `* SEARCH ${fixture.messages.map((m) => m.uid).join(" ")}`.trimEnd(),
+          `${tag} OK Success`,
+        ];
       case "CLOSE":
       case "UNSELECT":
         state.selected = false;
