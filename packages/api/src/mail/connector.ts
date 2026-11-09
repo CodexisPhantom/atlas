@@ -85,6 +85,13 @@ export function isAuthError(error: unknown): boolean {
   return e?.authenticationFailed === true || e?.code === "EAUTH";
 }
 
+/** imapflow says only "Command failed"; the server's own reply says why. */
+export function mailErrorMessage(error: unknown): string {
+  const e = error as { message?: string; responseText?: string } | null;
+  const message = e?.message ?? String(error);
+  return e?.responseText ? `${message}: ${e.responseText}` : message;
+}
+
 const addresses = (list?: MessageAddressObject[]): MailAddress[] =>
   (list ?? []).map(({ name, address }) => ({ name, address }));
 

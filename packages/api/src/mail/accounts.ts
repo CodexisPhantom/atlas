@@ -5,6 +5,7 @@ import { and, eq, getColumns } from "drizzle-orm";
 
 import {
   isAuthError,
+  mailErrorMessage,
   mailPresets,
   openMailConnector,
   type MailConnectionConfig,
@@ -165,7 +166,7 @@ export async function withMailAccount<T>(
     const failureCount = row.failureCount + 1;
     await update(db, id, userId, {
       status: auth ? "auth_failed" : "error",
-      lastError: (error as Error).message,
+      lastError: mailErrorMessage(error),
       failureCount,
       nextRetryAt: auth ? null : new Date(Date.now() + backoffDelay(failureCount)),
     });

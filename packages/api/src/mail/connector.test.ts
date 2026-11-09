@@ -1,7 +1,12 @@
 import { mailProviders } from "@atlas/db/schema/mail";
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { isAuthError, openMailConnector, type MailConnectionConfig } from "./connector";
+import {
+  isAuthError,
+  mailErrorMessage,
+  openMailConnector,
+  type MailConnectionConfig,
+} from "./connector";
 import { imapFixtures, startFakeImap, startFakeSmtp, type FakeServer } from "./fixtures";
 
 const credentials = { user: "ada@example.com", pass: "app-password-1234" };
@@ -133,6 +138,7 @@ for (const provider of mailProviders) {
       const { config } = setup(provider, "wrong");
       const error = await openMailConnector(config).catch((e: unknown) => e);
       expect(isAuthError(error)).toBe(true);
+      expect(mailErrorMessage(error)).toContain("Invalid credentials");
     });
   });
 }
