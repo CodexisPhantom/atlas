@@ -1,4 +1,4 @@
-import { mailProviders } from "@atlas/db/schema/mail";
+import { mailProviders, triageCategories } from "@atlas/db/schema/mail";
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
@@ -13,6 +13,13 @@ import {
   setMailEnabled,
   setMailPassword,
 } from "../mail/accounts";
+import {
+  getThread,
+  listThreads,
+  MailThreadNotFoundError,
+  retriageThread,
+  TriageUnavailableError,
+} from "../mail/inbox";
 import { mailErrorMessage } from "../mail/connector";
 import { syncMailAccount } from "../mail/sync";
 
@@ -28,6 +35,12 @@ async function guard<T>(run: () => Promise<T>): Promise<T> {
       throw new ORPCError("NOT_FOUND", { message: error.message });
     }
     if (error instanceof MailAccountDisabledError) {
+      throw new ORPCError("CONFLICT", { message: error.message });
+    }
+    if (error instanceof MailThreadNotFoundError) {
+      throw new ORPCError("NOT_FOUND", { message: error.message });
+    }
+    if (error instanceof TriageUnavailableError) {
       throw new ORPCError("CONFLICT", { message: error.message });
     }
     throw error;
@@ -109,6 +122,33 @@ export const mailRouter = {
       }
     }),
   ),
+
+  /** Inbox from the mirror, newest first. `cursor` is the `nextCursor` of the previous page. */
+  threads: protectedProcedure
+    .input(
+      z.object({
+        category: z.enum(triageCategories).optional(),
+        accountId: z.string().optional(),
+        scope: z.enum(["inbox", "all"]).default("inbox"),
+        limit: z.number().int().min(1).max(100).default(50),
+        cursor: z.number().int().min(0).optional(),
+      }),
+    )
+    .handler(({ context, input }) => listThreads(context.db, context.session.user.id, input)),
+
+  /** One thread with all its messages, oldest first. */
+  thread: protectedProcedure
+    .input(id)
+    .handler(({ context, input }) =>
+      guard(() => getThread(context.db, context.session.user.id, input.id)),
+    ),
+
+  /** Runs the model on one thread now. A model failure comes back as `error`; the thread keeps its old verdict. */
+  triage: protectedProcedure
+    .input(id)
+    .handler(({ context, input }) =>
+      guard(() => retriageThread(context.db, context.ai, context.session.user.id, input.id)),
+    ),
 
   removeAccount: protectedProcedure
     .input(id)

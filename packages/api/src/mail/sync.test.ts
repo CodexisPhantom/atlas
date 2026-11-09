@@ -89,6 +89,17 @@ for (const provider of mailProviders) {
       expect(await stateOf(account.id)).toHaveLength(folders);
     });
 
+    test("bodies are backfilled with text and snippet", async () => {
+      const { fixture, account, sync } = await setup(provider);
+      await sync();
+      const rows = await messagesOf(account.id);
+      const first = fixture.messages[0]!;
+      const row = rows.find((r) => r.messageId === first.messageId)!;
+      expect(row.bodyText).toBe(`Body of ${first.subject}`);
+      expect(row.snippet).toBe(`Body of ${first.subject}`);
+      expect(rows.every((r) => r.bodyText !== null)).toBe(true);
+    });
+
     test("a second sync over unchanged data writes nothing", async () => {
       const { account, sync } = await setup(provider);
       await sync();
