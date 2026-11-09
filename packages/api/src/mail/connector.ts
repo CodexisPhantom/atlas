@@ -101,9 +101,13 @@ export function isAuthError(error: unknown): boolean {
   return e?.authenticationFailed === true || e?.code === "EAUTH";
 }
 
-/** imapflow says only "Command failed"; the server's own reply says why. */
+/**
+ * imapflow says only "Command failed"; the server's own reply says why. Drizzle's
+ * "Failed query: ..." hides the Postgres reason in `cause`.
+ */
 export function mailErrorMessage(error: unknown): string {
-  const e = error as { message?: string; responseText?: string } | null;
+  const e = error as { message?: string; responseText?: string; cause?: unknown } | null;
+  if (e?.message?.startsWith("Failed query:") && e.cause instanceof Error) return e.cause.message;
   const message = e?.message ?? String(error);
   return e?.responseText ? `${message}: ${e.responseText}` : message;
 }
