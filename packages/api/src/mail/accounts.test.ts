@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "../test-db";
 import {
   backoffDelay,
+  normalizeAppPassword,
   checkMailAccount,
   createMailAccount,
   listMailAccounts,
@@ -142,4 +143,11 @@ describe("mail accounts", () => {
 test("backoff doubles from one minute and caps at one hour", () => {
   expect([1, 2, 3, 4].map(backoffDelay)).toEqual([60_000, 120_000, 240_000, 480_000]);
   expect(backoffDelay(20)).toBe(3_600_000);
+});
+
+test("a grouped app password loses its display spaces, other passwords stay as typed", () => {
+  expect(normalizeAppPassword("abcd efgh ijkl mnop")).toBe("abcdefghijklmnop");
+  expect(normalizeAppPassword(" abcd efgh ijkl mnop ")).toBe("abcdefghijklmnop");
+  expect(normalizeAppPassword("correct horse battery staple")).toBe("correct horse battery staple");
+  expect(normalizeAppPassword("abcdefghijklmnop")).toBe("abcdefghijklmnop");
 });

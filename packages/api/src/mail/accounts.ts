@@ -39,6 +39,15 @@ export function backoffDelay(failureCount: number): number {
 
 const aad = (id: string) => `mail_accounts:${id}:password`;
 
+/**
+ * Google and Infomaniak display app passwords as four groups of four ("abcd efgh ijkl mnop").
+ * The spaces are not part of the password, so a pasted grouped value loses them.
+ */
+export function normalizeAppPassword(password: string): string {
+  const trimmed = password.trim();
+  return /^(\S{4} ){3}\S{4}$/.test(trimmed) ? trimmed.replaceAll(" ", "") : password;
+}
+
 export function listMailAccounts(db: Database, userId: string): Promise<MailAccount[]> {
   return db
     .select(publicColumns)
@@ -68,7 +77,7 @@ export async function createMailAccount(
       provider: input.provider,
       email: input.email,
       username: input.username || input.email,
-      passwordEncrypted: encryptSecret(input.password, key, aad(id)),
+      passwordEncrypted: encryptSecret(normalizeAppPassword(input.password), key, aad(id)),
       imapHost: preset.imap.host,
       imapPort: preset.imap.port,
       smtpHost: preset.smtp.host,
@@ -102,7 +111,7 @@ export function setMailPassword(
   password: string,
 ): Promise<MailAccount> {
   return update(db, id, userId, {
-    passwordEncrypted: encryptSecret(password, key, aad(id)),
+    passwordEncrypted: encryptSecret(normalizeAppPassword(password), key, aad(id)),
     status: "pending",
     lastError: null,
     failureCount: 0,
