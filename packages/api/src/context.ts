@@ -7,6 +7,8 @@ export type Context = {
   db: Database;
   /** Null when AI_MODEL or AI_API_KEY is not set. */
   ai: AIProvider | null;
+  /** AES-256-GCM key for credential columns. */
+  encryptionKey: Uint8Array;
   /** Request origin, recorded on denials. */
   client: { ip?: string; userAgent?: string };
 };

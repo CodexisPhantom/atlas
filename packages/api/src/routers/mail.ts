@@ -1,0 +1,96 @@
+import { mailProviders } from "@atlas/db/schema/mail";
+import { ORPCError } from "@orpc/server";
+import { z } from "zod";
+
+import { protectedProcedure } from "../index";
+import {
+  createMailAccount,
+  deleteMailAccount,
+  listMailAccounts,
+  MailAccountDisabledError,
+  MailAccountNotFoundError,
+  checkMailAccount,
+  setMailEnabled,
+  setMailPassword,
+} from "../mail/accounts";
+
+const id = z.object({ id: z.string() });
+const password = z.string().min(1).max(500);
+
+/** Maps service errors to API errors. */
+async function guard<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof MailAccountNotFoundError) {
+      throw new ORPCError("NOT_FOUND", { message: error.message });
+    }
+    if (error instanceof MailAccountDisabledError) {
+      throw new ORPCError("CONFLICT", { message: error.message });
+    }
+    throw error;
+  }
+}
+
+export const mailRouter = {
+  accounts: protectedProcedure.handler(({ context }) =>
+    listMailAccounts(context.db, context.session.user.id),
+  ),
+
+  /** Stores the account with its encrypted app password, then checks the login. */
+  addAccount: protectedProcedure
+    .input(
+      z.object({
+        provider: z.enum(mailProviders),
+        email: z.email(),
+        username: z.string().max(320).optional(),
+        password,
+      }),
+    )
+    .handler(async ({ context, input }) => {
+      const account = await createMailAccount(context.db, context.encryptionKey, {
+        ...input,
+        userId: context.session.user.id,
+      });
+      return checkMailAccount(
+        context.db,
+        context.encryptionKey,
+        account.id,
+        context.session.user.id,
+      );
+    }),
+
+  /** Re-auth with a new app password. */
+  setPassword: protectedProcedure.input(id.extend({ password })).handler(({ context, input }) =>
+    guard(async () => {
+      await setMailPassword(
+        context.db,
+        context.encryptionKey,
+        input.id,
+        context.session.user.id,
+        input.password,
+      );
+      return checkMailAccount(context.db, context.encryptionKey, input.id, context.session.user.id);
+    }),
+  ),
+
+  setEnabled: protectedProcedure
+    .input(id.extend({ enabled: z.boolean() }))
+    .handler(({ context, input }) =>
+      guard(() => setMailEnabled(context.db, input.id, context.session.user.id, input.enabled)),
+    ),
+
+  check: protectedProcedure
+    .input(id)
+    .handler(({ context, input }) =>
+      guard(() =>
+        checkMailAccount(context.db, context.encryptionKey, input.id, context.session.user.id),
+      ),
+    ),
+
+  removeAccount: protectedProcedure
+    .input(id)
+    .handler(({ context, input }) =>
+      guard(() => deleteMailAccount(context.db, input.id, context.session.user.id)),
+    ),
+};

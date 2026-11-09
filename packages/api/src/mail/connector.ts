@@ -1,0 +1,225 @@
+import type { MailProvider } from "@atlas/db/schema/mail";
+import { ImapFlow, type FetchMessageObject, type MessageAddressObject } from "imapflow";
+import nodemailer from "nodemailer";
+
+/** `implicit` TLS from the first byte, `starttls` required upgrade, `off` cleartext (local tests only). */
+export type Endpoint = { host: string; port: number; tls: "implicit" | "starttls" | "off" };
+
+/** Public endpoints. Both need an app password on a 2FA account. */
+export const mailPresets: Record<MailProvider, { imap: Endpoint; smtp: Endpoint }> = {
+  gmail: {
+    imap: { host: "imap.gmail.com", port: 993, tls: "implicit" },
+    smtp: { host: "smtp.gmail.com", port: 465, tls: "implicit" },
+  },
+  infomaniak: {
+    imap: { host: "mail.infomaniak.com", port: 993, tls: "implicit" },
+    smtp: { host: "mail.infomaniak.com", port: 465, tls: "implicit" },
+  },
+};
+
+export type MailConnectionConfig = {
+  imap: Endpoint;
+  smtp: Endpoint;
+  auth: { user: string; pass: string };
+};
+
+export type MailFolder = { path: string; name: string; delimiter: string; specialUse?: string };
+
+/** Where a folder sync stopped. A changed `uidValidity` means every UID is new again. */
+export type MailCursor = { uidValidity: string; lastUid: number; highestModseq?: string };
+
+export type MailAddress = { name?: string; address?: string };
+
+export type MailHeader = {
+  uid: number;
+  messageId?: string;
+  inReplyTo?: string;
+  /** Provider thread id (Gmail X-GM-THRID, OBJECTID THREADID). */
+  threadId?: string;
+  emailId?: string;
+  subject?: string;
+  from: MailAddress[];
+  to: MailAddress[];
+  cc: MailAddress[];
+  date?: string;
+  flags: string[];
+  /** Gmail labels. Empty elsewhere. */
+  labels: string[];
+  size?: number;
+};
+
+export type MailChanges = {
+  /** New messages, and on CONDSTORE servers also messages whose flags changed. */
+  messages: MailHeader[];
+  cursor: MailCursor;
+  /** True when the cursor was missing or stale and the whole folder was listed. */
+  reset: boolean;
+};
+
+export type OutgoingMail = {
+  from: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  inReplyTo?: string;
+  references?: string[];
+};
+
+export type SentMail = { messageId: string; accepted: string[]; rejected: string[] };
+
+export interface MailConnector {
+  listFolders(): Promise<MailFolder[]>;
+  fetchChanges(folder: string, cursor: MailCursor | null): Promise<MailChanges>;
+  /** Raw RFC 822 source, or null when the UID no longer exists. */
+  fetchBody(folder: string, uid: number): Promise<Buffer | null>;
+  send(mail: OutgoingMail): Promise<SentMail>;
+  close(): Promise<void>;
+}
+
+/** True for a rejected login on either protocol, which needs a new password, not a retry. */
+export function isAuthError(error: unknown): boolean {
+  const e = error as { authenticationFailed?: boolean; code?: string } | null;
+  return e?.authenticationFailed === true || e?.code === "EAUTH";
+}
+
+/** imapflow says only "Command failed"; the server's own reply says why. */
+export function mailErrorMessage(error: unknown): string {
+  const e = error as { message?: string; responseText?: string } | null;
+  const message = e?.message ?? String(error);
+  return e?.responseText ? `${message}: ${e.responseText}` : message;
+}
+
+const addresses = (list?: MessageAddressObject[]): MailAddress[] =>
+  (list ?? []).map(({ name, address }) => ({ name, address }));
+
+function toHeader(message: FetchMessageObject): MailHeader {
+  const envelope = message.envelope;
+  const date = envelope?.date ?? message.internalDate;
+  return {
+    uid: message.uid,
+    messageId: envelope?.messageId,
+    inReplyTo: envelope?.inReplyTo,
+    threadId: message.threadId,
+    emailId: message.emailId,
+    subject: envelope?.subject,
+    from: addresses(envelope?.from),
+    to: addresses(envelope?.to),
+    cc: addresses(envelope?.cc),
+    date: date === undefined ? undefined : new Date(date).toISOString(),
+    flags: [...(message.flags ?? [])],
+    labels: [...(message.labels ?? [])],
+    size: message.size,
+  };
+}
+
+/** Logs in over IMAP. The password lives only in this closure, never in a log. */
+export async function openMailConnector(config: MailConnectionConfig): Promise<MailConnector> {
+  const { tls, ...imapEndpoint } = config.imap;
+  const imap = new ImapFlow({
+    ...imapEndpoint,
+    secure: tls === "implicit",
+    doSTARTTLS: tls === "starttls" ? true : tls === "off" ? false : undefined,
+    auth: config.auth,
+    logger: false,
+    disableAutoIdle: true,
+  });
+  await imap.connect();
+
+  return {
+    async listFolders() {
+      const list = await imap.list();
+      return list.map(({ path, name, delimiter, specialUse }) => ({
+        path,
+        name,
+        delimiter,
+        specialUse,
+      }));
+    },
+
+    async fetchChanges(folder, cursor) {
+      const lock = await imap.getMailboxLock(folder, { readOnly: true });
+      try {
+        const mailbox = imap.mailbox;
+        if (!mailbox) throw new Error(`Folder "${folder}" did not open`);
+        const uidValidity = String(mailbox.uidValidity);
+        const highestModseq = mailbox.highestModseq?.toString();
+        const reset = !cursor || cursor.uidValidity !== uidValidity;
+        const lastUid = reset ? 0 : cursor.lastUid;
+
+        let messages: MailHeader[] = [];
+        if (mailbox.exists > 0) {
+          // With CONDSTORE, CHANGEDSINCE returns new and re-flagged messages in one pass.
+          const changedSince =
+            !reset && cursor.highestModseq && highestModseq
+              ? BigInt(cursor.highestModseq)
+              : undefined;
+          const range = changedSince === undefined ? `${lastUid + 1}:*` : "1:*";
+          const fetched = await imap.fetchAll(
+            range,
+            {
+              uid: true,
+              flags: true,
+              envelope: true,
+              internalDate: true,
+              size: true,
+              threadId: true,
+              labels: true,
+            },
+            { uid: true, changedSince },
+          );
+          // "N:*" always matches the newest message, even when N is past it.
+          messages = fetched
+            .filter((m) => changedSince !== undefined || m.uid > lastUid)
+            .map(toHeader);
+        }
+
+        const maxUid = Math.max(lastUid, ...messages.map((m) => m.uid));
+        return { messages, reset, cursor: { uidValidity, lastUid: maxUid, highestModseq } };
+      } finally {
+        lock.release();
+      }
+    },
+
+    async fetchBody(folder, uid) {
+      const lock = await imap.getMailboxLock(folder, { readOnly: true });
+      try {
+        const message = await imap.fetchOne(String(uid), { source: true }, { uid: true });
+        return message ? (message.source ?? null) : null;
+      } finally {
+        lock.release();
+      }
+    },
+
+    async send(mail) {
+      const { tls, ...smtpEndpoint } = config.smtp;
+      const transport = nodemailer.createTransport({
+        ...smtpEndpoint,
+        secure: tls === "implicit",
+        requireTLS: tls === "starttls",
+        ignoreTLS: tls === "off",
+        auth: config.auth,
+      });
+      try {
+        const info = await transport.sendMail(mail);
+        const list = (value: unknown) =>
+          ((value as (string | { address: string })[]) ?? []).map((a) =>
+            typeof a === "string" ? a : a.address,
+          );
+        return {
+          messageId: info.messageId,
+          accepted: list(info.accepted),
+          rejected: list(info.rejected),
+        };
+      } finally {
+        transport.close();
+      }
+    },
+
+    async close() {
+      await imap.logout().catch(() => imap.close());
+    },
+  };
+}

@@ -11,6 +11,7 @@
 			<a href="/dashboard" class="hover:text-neutral-400 transition-colors">Dashboard</a>
 			<a href="/chat" class="hover:text-neutral-400 transition-colors">Chat</a>
 			<a href="/approvals" class="hover:text-neutral-400 transition-colors">Approvals</a>
+			<a href="/connectors" class="hover:text-neutral-400 transition-colors">Connectors</a>
 		</nav>
 		<div class="flex items-center gap-2">
             <UserMenu />
