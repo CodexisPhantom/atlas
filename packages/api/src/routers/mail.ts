@@ -13,6 +13,8 @@ import {
   setMailEnabled,
   setMailPassword,
 } from "../mail/accounts";
+import { mailErrorMessage } from "../mail/connector";
+import { syncMailAccount } from "../mail/sync";
 
 const id = z.object({ id: z.string() });
 const password = z.string().min(1).max(500);
@@ -87,6 +89,26 @@ export const mailRouter = {
         checkMailAccount(context.db, context.encryptionKey, input.id, context.session.user.id),
       ),
     ),
+
+  /** Syncs now. A provider failure returns its message; the sync already recorded it on the account. */
+  sync: protectedProcedure.input(id).handler(({ context, input }) =>
+    guard(async () => {
+      try {
+        const stats = await syncMailAccount(
+          context.db,
+          context.encryptionKey,
+          input.id,
+          context.session.user.id,
+        );
+        return { stats, error: null };
+      } catch (error) {
+        if (error instanceof MailAccountNotFoundError || error instanceof MailAccountDisabledError) {
+          throw error;
+        }
+        return { stats: null, error: mailErrorMessage(error) };
+      }
+    }),
+  ),
 
   removeAccount: protectedProcedure
     .input(id)

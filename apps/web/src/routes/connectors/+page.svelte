@@ -11,6 +11,7 @@
 	let accounts = $state<Account[]>([]);
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
+	let synced = $state<Record<string, string>>({});
 	let reauth = $state<{ id: string; password: string } | null>(null);
 	let form = $state<{ provider: Provider; email: string; password: string }>({
 		provider: 'gmail',
@@ -64,6 +65,20 @@
 		});
 	}
 
+	function syncNow(id: string) {
+		act(id, async () => {
+			const { stats, error: failure } = await client.mail.sync({ id });
+			if (failure) {
+				error = failure;
+				synced[id] = '';
+			} else if (stats) {
+				const { folders, inserted, updated, deleted } = stats;
+				synced[id] = `Synced ${folders} folders: ${inserted} new, ${updated} updated, ${deleted} deleted.`;
+			}
+			accounts = await client.mail.accounts();
+		});
+	}
+
 	function saveReauth() {
 		if (!reauth) return;
 		const { id, password } = reauth;
@@ -98,6 +113,7 @@
 						{#if account.nextRetryAt}· retry after {when(account.nextRetryAt)} ({account.failureCount} failures){/if}
 					</p>
 					{#if account.lastError}<p class="text-sm text-red-400">{account.lastError}</p>{/if}
+					{#if synced[account.id]}<p class="text-xs text-neutral-400">{synced[account.id]}</p>{/if}
 
 					{#if reauth?.id === account.id}
 						<div class="flex gap-2">
@@ -118,6 +134,11 @@
 								disabled={busy === account.id || !account.enabled}
 								onclick={() => act(account.id, async () => upsert((await client.mail.check({ id: account.id })).account))}
 								>Check</button
+							>
+							<button
+								class="rounded-md border border-neutral-800 px-3 py-1 disabled:opacity-50"
+								disabled={busy === account.id || !account.enabled}
+								onclick={() => syncNow(account.id)}>Sync now</button
 							>
 							<button class="rounded-md border border-neutral-800 px-3 py-1" onclick={() => (reauth = { id: account.id, password: '' })}>Re-auth</button>
 							<button

@@ -142,3 +142,10 @@ for (const provider of mailProviders) {
     });
   });
 }
+
+test("a failed query reports the Postgres reason, not the SQL", () => {
+  const error = new Error('Failed query: select "id" from "sync_state"', {
+    cause: new Error('relation "sync_state" does not exist'),
+  });
+  expect(mailErrorMessage(error)).toBe('relation "sync_state" does not exist');
+});
