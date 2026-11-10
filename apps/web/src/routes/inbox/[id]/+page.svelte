@@ -7,12 +7,40 @@
 	type Detail = Awaited<ReturnType<typeof client.mail.thread>>;
 	type Message = Detail['messages'][number];
 	type Party = Message['from'][number];
+	type Draft = Awaited<ReturnType<typeof client.mail.draftReply>>;
+	type SendPayload = {
+		accountId: string;
+		threadId: string;
+		from: string;
+		to: string[];
+		cc: string[];
+		subject: string;
+		text: string;
+		inReplyTo?: string;
+		references: string[];
+	};
+	type Tone = 'neutral' | 'friendly' | 'formal' | 'direct';
+	type Length = 'short' | 'medium' | 'long';
 
 	const sessionQuery = authClient.useSession();
+
+	const tones: Tone[] = ['neutral', 'friendly', 'formal', 'direct'];
+	const lengths: Length[] = ['short', 'medium', 'long'];
 
 	let thread = $state<Detail | null>(null);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+	let tone = $state<Tone>('neutral');
+	let length = $state<Length>('medium');
+	let instructions = $state('');
+	let draft = $state<Draft | null>(null);
+	let draftTo = $state('');
+	let draftSubject = $state('');
+	let draftText = $state('');
+	let drafting = $state(false);
+	let acting = $state(false);
+
+	const editable = $derived(draft?.status === 'pending' || draft?.status === 'edited');
 
 	const label = (party: Party) => party.name || party.address || '(unknown)';
 	const parties = (list: Party[]) => list.map(label).join(', ');
@@ -47,6 +75,82 @@
 			})
 			.catch((err) => (error = (err as Error).message))
 			.finally(() => (busy = false));
+	}
+	const list = (text: string) =>
+		text
+			.split(',')
+			.map((s) => s.trim())
+			.filter(Boolean);
+
+	function showDraft(proposal: Draft) {
+		const payload = proposal.payload as SendPayload;
+		draft = proposal;
+		draftTo = payload.to.join(', ');
+		draftSubject = payload.subject;
+		draftText = payload.text;
+	}
+
+	async function draftReply() {
+		if (!thread) return;
+		const threadId = thread.id;
+		// Redraft drops the previous pending draft so it does not linger in approvals.
+		const stale = editable && draft ? draft.id : null;
+		error = null;
+		drafting = true;
+		try {
+			if (stale) {
+				await client.approvals.reject({ id: stale });
+				draft = null;
+			}
+			showDraft(
+				await client.mail.draftReply({
+					threadId,
+					tone,
+					length,
+					instructions: instructions.trim() || undefined
+				})
+			);
+		} catch (err) {
+			error = (err as Error).message;
+		} finally {
+			drafting = false;
+		}
+	}
+
+	async function send() {
+		if (!draft) return;
+		const { id } = draft;
+		const original = draft.payload as SendPayload;
+		const payload = { ...original, to: list(draftTo), subject: draftSubject, text: draftText };
+		if (!payload.to.length) {
+			error = 'Add at least one recipient';
+			return;
+		}
+		error = null;
+		acting = true;
+		try {
+			if (JSON.stringify(payload) !== JSON.stringify(original)) await client.approvals.edit({ id, payload });
+			draft = await client.approvals.approve({ id });
+		} catch (err) {
+			error = (err as Error).message;
+		} finally {
+			acting = false;
+		}
+	}
+
+	async function discard() {
+		if (!draft) return;
+		const { id } = draft;
+		error = null;
+		acting = true;
+		try {
+			await client.approvals.reject({ id });
+			draft = null;
+		} catch (err) {
+			error = (err as Error).message;
+		} finally {
+			acting = false;
+		}
 	}
 </script>
 
@@ -101,6 +205,53 @@
 					</li>
 				{/each}
 			</ul>
+
+			<section class="space-y-3 rounded-lg border border-neutral-800 p-3">
+				<h2 class="font-medium">Reply</h2>
+				<div class="flex flex-wrap gap-2 text-sm">
+					<select class="rounded-md border border-neutral-800 bg-transparent px-2 py-1" bind:value={tone} disabled={drafting}>
+						{#each tones as option (option)}<option value={option}>{option}</option>{/each}
+					</select>
+					<select class="rounded-md border border-neutral-800 bg-transparent px-2 py-1" bind:value={length} disabled={drafting}>
+						{#each lengths as option (option)}<option value={option}>{option}</option>{/each}
+					</select>
+				</div>
+				<textarea
+					class="h-20 w-full rounded-md border border-neutral-800 bg-transparent px-2 py-1 text-sm"
+					placeholder="Instructions (optional)"
+					maxlength="1000"
+					bind:value={instructions}
+					disabled={drafting}
+				></textarea>
+				<div class="flex flex-wrap items-center gap-2 text-sm">
+					<button
+						class="rounded-md disabled:opacity-50 {draft ? 'border border-neutral-800 px-3 py-1' : 'bg-neutral-100 px-3 py-1 text-neutral-900'}"
+						disabled={drafting || acting}
+						onclick={draftReply}>{drafting ? 'Drafting...' : draft ? 'Redraft' : 'Draft reply'}</button
+					>
+					<span class="text-xs text-neutral-400">The draft also sits in <a href="/approvals" class="underline hover:text-neutral-100">approvals</a>.</span>
+				</div>
+
+				{#if draft}
+					<div class="space-y-2">
+						<input class="w-full rounded-md border border-neutral-800 bg-transparent px-2 py-1" placeholder="To (comma separated)" bind:value={draftTo} disabled={!editable || acting} />
+						<input class="w-full rounded-md border border-neutral-800 bg-transparent px-2 py-1" placeholder="Subject" bind:value={draftSubject} disabled={!editable || acting} />
+						<textarea
+							class="h-48 w-full rounded-md border border-neutral-800 bg-transparent px-2 py-1 text-sm"
+							bind:value={draftText}
+							disabled={!editable || acting}
+						></textarea>
+						{#if draft.status === 'executed'}<p class="text-sm text-green-400">Sent</p>{/if}
+						{#if draft.status === 'failed'}<p class="text-sm text-red-400">{draft.error ?? 'Send failed'}</p>{/if}
+						{#if editable}
+							<div class="flex gap-2">
+								<button class="rounded-md bg-neutral-100 px-3 py-1 text-neutral-900 disabled:opacity-50" disabled={acting} onclick={send}>{acting ? 'Sending...' : 'Send'}</button>
+								<button class="rounded-md border border-red-900 px-3 py-1 text-red-400 disabled:opacity-50" disabled={acting} onclick={discard}>Discard</button>
+							</div>
+						{/if}
+					</div>
+				{/if}
+			</section>
 		{/if}
 	</div>
 {/if}
