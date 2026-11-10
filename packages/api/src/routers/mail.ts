@@ -21,6 +21,7 @@ import {
   TriageUnavailableError,
 } from "../mail/inbox";
 import { mailErrorMessage } from "../mail/connector";
+import { embedPending, searchMail } from "../mail/search";
 import { syncMailAccount } from "../mail/sync";
 
 const id = z.object({ id: z.string() });
@@ -113,6 +114,11 @@ export const mailRouter = {
           input.id,
           context.session.user.id,
         );
+        if (context.embedder) {
+          await embedPending(context.db, context.embedder, context.session.user.id).catch(
+            (error) => console.error("mail embedding failed:", error),
+          );
+        }
         return { stats, error: null };
       } catch (error) {
         if (error instanceof MailAccountNotFoundError || error instanceof MailAccountDisabledError) {
@@ -135,6 +141,17 @@ export const mailRouter = {
       }),
     )
     .handler(({ context, input }) => listThreads(context.db, context.session.user.id, input)),
+
+  /** Full-text plus semantic search over the mirror, one row per thread, best match first. */
+  search: protectedProcedure
+    .input(
+      z.object({
+        query: z.string().trim().min(1).max(500),
+        accountId: z.string().optional(),
+        limit: z.number().int().min(1).max(50).default(20),
+      }),
+    )
+    .handler(({ context, input }) => searchMail(context.db, context.embedder, context.session.user.id, input)),
 
   /** One thread with all its messages, oldest first. */
   thread: protectedProcedure

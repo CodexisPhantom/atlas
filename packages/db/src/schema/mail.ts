@@ -1,5 +1,6 @@
 import {
   boolean,
+  customType,
   index,
   integer,
   jsonb,
@@ -9,7 +10,17 @@ import {
   unique,
 } from "drizzle-orm/pg-core";
 
+import { sql } from "drizzle-orm";
+
 import { user } from "./auth";
+
+const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
+/** pgvector column without a fixed dimension, so the embedding model can change. Sent as `[1,2,3]`. */
+const vector = customType<{ data: number[]; driverData: string }>({
+  dataType: () => "vector",
+  toDriver: (value) => `[${value.join(",")}]`,
+  fromDriver: (value) => JSON.parse(value) as number[],
+});
 
 export const mailProviders = ["gmail", "infomaniak"] as const;
 export type MailProvider = (typeof mailProviders)[number];
@@ -160,6 +171,14 @@ export const mailMessages = pgTable(
     bodyText: text("body_text"),
     /** First ~200 characters of `bodyText`, whitespace collapsed. */
     snippet: text("snippet"),
+    /** Full-text index of subject (weight A) and body (B). `simple` config: mail mixes languages. */
+    search: tsvector("search").generatedAlwaysAs(
+      sql`setweight(to_tsvector('simple', coalesce(subject, '')), 'A') || setweight(to_tsvector('simple', coalesce(body_text, '')), 'B')`,
+    ),
+    /** Null until embedded. Scanned exactly by cosine distance, no ANN index: a mailbox is small. */
+    embedding: vector("embedding"),
+    /** Model that produced `embedding`. Vectors of different models are never compared. */
+    embeddingModel: text("embedding_model"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -170,5 +189,6 @@ export const mailMessages = pgTable(
     unique("mail_messages_account_external_uq").on(table.accountId, table.externalId),
     index("mail_messages_threadId_idx").on(table.threadId),
     index("mail_messages_account_folder_idx").on(table.accountId, table.folder),
+    index("mail_messages_search_idx").using("gin", table.search),
   ],
 );

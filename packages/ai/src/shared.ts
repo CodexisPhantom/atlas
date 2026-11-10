@@ -34,7 +34,7 @@ export type ProviderConfig = {
 };
 
 /** Providers such as opencode Go reject generic HTTP-library user agents. */
-const USER_AGENT = "atlas/0.1.0";
+export const USER_AGENT = "atlas/0.1.0";
 
 /**
  * POSTs a streaming request and yields each SSE `data:` payload. Network and HTTP failures
@@ -98,7 +98,7 @@ export function parseArguments(raw: string): Record<string, unknown> | undefined
 }
 
 /** All three providers report errors as `{ error: { message } }`. */
-async function errorDetail(response: Response): Promise<string> {
+export async function errorDetail(response: Response): Promise<string> {
   const text = await response.text().catch(() => "");
   try {
     const message = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;

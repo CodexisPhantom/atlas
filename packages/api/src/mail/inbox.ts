@@ -47,7 +47,7 @@ export type InboxThread = {
 export type InboxPage = { items: InboxThread[]; nextCursor: number | null };
 
 /** Every read joins the user's accounts, so another user's thread is never visible. */
-const threadColumns = {
+export const threadColumns = {
   id: mailThreads.id,
   accountId: mailThreads.accountId,
   accountEmail: mailAccounts.email,
@@ -58,6 +58,51 @@ const threadColumns = {
   summary: mailThreads.summary,
   triagedAt: mailThreads.triagedAt,
 };
+
+type ThreadRow = {
+  id: string;
+  accountId: string;
+  accountEmail: string;
+  subject: string | null;
+  lastMessageAt: Date | null;
+  triageCategory: TriageCategory | null;
+  triageScore: number | null;
+  summary: string | null;
+  triagedAt: Date | null;
+};
+
+/** Adds count, participants, unread and snippet from each thread's messages. */
+export async function withMessages(db: Database, page: ThreadRow[]): Promise<InboxThread[]> {
+  const messages = page.length
+    ? await db
+        .select({
+          threadId: mailMessages.threadId,
+          from: mailMessages.from,
+          flags: mailMessages.flags,
+          snippet: mailMessages.snippet,
+        })
+        .from(mailMessages)
+        .where(
+          inArray(
+            mailMessages.threadId,
+            page.map((t) => t.id),
+          ),
+        )
+        .orderBy(sql`${mailMessages.date} desc nulls last`, desc(mailMessages.uid))
+    : [];
+
+  return page.map((t): InboxThread => {
+    const own = messages.filter((m) => m.threadId === t.id);
+    const latest = own[0];
+    return {
+      ...t,
+      messageCount: own.length,
+      participants: latest?.from ?? [],
+      unread: own.some((m) => !m.flags.includes("\\Seen")),
+      snippet: latest?.snippet ?? null,
+    };
+  });
+}
 
 /**
  * One inbox page from the mirror, newest thread first. The cursor is an offset: simple, and
@@ -95,35 +140,7 @@ export async function listThreads(
     .offset(offset);
   const page = rows.slice(0, opts.limit);
 
-  const messages = page.length
-    ? await db
-        .select({
-          threadId: mailMessages.threadId,
-          from: mailMessages.from,
-          flags: mailMessages.flags,
-          snippet: mailMessages.snippet,
-        })
-        .from(mailMessages)
-        .where(
-          inArray(
-            mailMessages.threadId,
-            page.map((t) => t.id),
-          ),
-        )
-        .orderBy(sql`${mailMessages.date} desc nulls last`, desc(mailMessages.uid))
-    : [];
-
-  const items = page.map((t): InboxThread => {
-    const own = messages.filter((m) => m.threadId === t.id);
-    const latest = own[0];
-    return {
-      ...t,
-      messageCount: own.length,
-      participants: latest?.from ?? [],
-      unread: own.some((m) => !m.flags.includes("\\Seen")),
-      snippet: latest?.snippet ?? null,
-    };
-  });
+  const items = await withMessages(db, page);
   return { items, nextCursor: rows.length > opts.limit ? offset + opts.limit : null };
 }
 
