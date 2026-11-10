@@ -24,6 +24,15 @@ function fake(raw: Raw[], opts: { throwOn?: boolean } = {}) {
   return { load, destroyed, loads: () => loads, sanitized: () => sanitized };
 }
 
+const installed = (() => {
+  try {
+    Bun.resolveSync("nullpii", import.meta.dir);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 const IBAN = "CH93 0076 2011 6238 5295 7";
 const CARD = "4111 1111 1111 1111";
 
@@ -98,8 +107,8 @@ describe("nullPii detector", () => {
     expect(await d("a")).toEqual([]);
   });
 
-  test("a missing module gives a readable error", async () => {
-    // "nullpii" is not installed in this workspace
+  // Only meaningful where "nullpii" is not installed.
+  test.skipIf(installed)("a missing module gives a readable error", async () => {
     await expect(nullPiiDetector()("a")).rejects.toThrow(/bun add nullpii onnxruntime-node/);
   });
 
