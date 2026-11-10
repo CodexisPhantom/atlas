@@ -6,6 +6,7 @@ import {
   type MessageStructureObject,
 } from "imapflow";
 import nodemailer from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer";
 
 /** `implicit` TLS from the first byte, `starttls` required upgrade, `off` cleartext (local tests only). */
 export type Endpoint = { host: string; port: number; tls: "implicit" | "starttls" | "off" };
@@ -80,9 +81,22 @@ export type OutgoingMail = {
   html?: string;
   inReplyTo?: string;
   references?: string[];
+  /** Fixed Message-ID, so a retried send is the same message to receivers. */
+  messageId?: string;
 };
 
-export type SentMail = { messageId: string; accepted: string[]; rejected: string[] };
+export type SentMail = {
+  messageId: string;
+  accepted: string[];
+  rejected: string[];
+  /** A copy was stored in the Sent folder over IMAP. */
+  savedToSent: boolean;
+};
+
+export type SendOptions = {
+  /** SMTP alone stores nothing; Gmail files a copy itself, most other servers do not. */
+  saveToSent?: boolean;
+};
 
 export interface MailConnector {
   listFolders(): Promise<MailFolder[]>;
@@ -91,7 +105,7 @@ export interface MailConnector {
   listUids(folder: string): Promise<number[]>;
   /** Raw RFC 822 source, or null when the UID no longer exists. */
   fetchBody(folder: string, uid: number): Promise<Buffer | null>;
-  send(mail: OutgoingMail): Promise<SentMail>;
+  send(mail: OutgoingMail, options?: SendOptions): Promise<SentMail>;
   close(): Promise<void>;
 }
 
@@ -157,6 +171,17 @@ export async function openMailConnector(config: MailConnectionConfig): Promise<M
     disableAutoIdle: true,
   });
   await imap.connect();
+
+  /** The mail is already sent: a failed copy is reported, never thrown. */
+  async function appendToSent(raw: Buffer): Promise<boolean> {
+    try {
+      const sent = (await imap.list()).find((f) => f.specialUse === "\\Sent");
+      if (!sent) return false;
+      return Boolean(await imap.append(sent.path, raw, ["\\Seen"]));
+    } catch {
+      return false;
+    }
+  }
 
   return {
     async listFolders() {
@@ -234,7 +259,7 @@ export async function openMailConnector(config: MailConnectionConfig): Promise<M
       }
     },
 
-    async send(mail) {
+    async send(mail, { saveToSent = false } = {}) {
       const { tls, ...smtpEndpoint } = config.smtp;
       const transport = nodemailer.createTransport({
         ...smtpEndpoint,
@@ -243,16 +268,23 @@ export async function openMailConnector(config: MailConnectionConfig): Promise<M
         ignoreTLS: tls === "off",
         auth: config.auth,
       });
+      // Built once, so the copy in Sent is byte for byte what the receivers got.
+      const message = new MailComposer(mail).compile();
+      const raw = await message.build();
       try {
-        const info = await transport.sendMail(mail);
+        const info = await transport.sendMail({
+          envelope: { from: mail.from, to: [...mail.to, ...(mail.cc ?? []), ...(mail.bcc ?? [])] },
+          raw,
+        });
         const list = (value: unknown) =>
           ((value as (string | { address: string })[]) ?? []).map((a) =>
             typeof a === "string" ? a : a.address,
           );
         return {
-          messageId: info.messageId,
+          messageId: message.messageId(),
           accepted: list(info.accepted),
           rejected: list(info.rejected),
+          savedToSent: saveToSent && (await appendToSent(raw)),
         };
       } finally {
         transport.close();

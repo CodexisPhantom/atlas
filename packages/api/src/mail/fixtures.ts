@@ -166,9 +166,19 @@ function inRange(set: string, uid: number, maxUid: number): boolean {
   });
 }
 
-type ImapState = { buffer: string; selected: boolean; pendingAuth?: string };
+type ImapState = {
+  buffer: string;
+  selected: boolean;
+  pendingAuth?: string;
+  /** An APPEND waiting for its literal of `size` bytes. */
+  append?: { tag: string; folder: string; flags: string[]; size: number };
+};
+
+export type AppendedMessage = { folder: string; flags: string[]; data: string };
 
 export type FakeServer = { port: number; stop(): void };
+
+export type FakeImap = FakeServer & { appended: AppendedMessage[] };
 
 /** A deep copy, so a test can mutate its messages without touching the shared fixture. */
 export const cloneFixture = (provider: MailProvider): ImapFixture =>
@@ -182,7 +192,8 @@ export const cloneFixture = (provider: MailProvider): ImapFixture =>
 export function startFakeImap(
   fixture: ImapFixture,
   credentials: { user: string; pass: string },
-): FakeServer {
+): FakeImap {
+  const appended: AppendedMessage[] = [];
   const maxUid = () => Math.max(0, ...fixture.messages.map((m) => m.uid));
   const highestModseq = () => Math.max(0, ...fixture.messages.map((m) => m.modseq));
 
@@ -301,6 +312,21 @@ export function startFakeImap(
         return [`${tag} OK Success`];
       case "LOGOUT":
         return ["* BYE LOGOUT Requested", `${tag} OK Success`];
+      case "APPEND": {
+        // APPEND "Sent" (\Seen) {n} or {n+}: the message follows as a literal.
+        const match = /^(\S+|"[^"]*") (?:\(([^)]*)\) )?(?:"[^"]*" )?\{(\d+)(\+?)\}$/.exec(
+          args.join(" "),
+        );
+        if (!match) return [`${tag} BAD Invalid APPEND`];
+        const [, folder, flags = "", size, plus] = match;
+        state.append = {
+          tag,
+          folder: folder!.replace(/^"|"$/g, ""),
+          flags: flags.split(" ").filter(Boolean),
+          size: Number(size),
+        };
+        return plus ? [] : ["+ Ready for literal data"];
+      }
       default:
         return [`${tag} OK Success`];
     }
@@ -315,9 +341,24 @@ export function startFakeImap(
         socket.write(`${fixture.greeting}\r\n`);
       },
       data(socket: Socket<ImapState>, chunk) {
-        socket.data.buffer += chunk.toString();
+        // latin1 keeps one char per byte, so literal sizes count right.
+        socket.data.buffer += chunk.toString("latin1");
         let end: number;
-        while ((end = socket.data.buffer.indexOf("\r\n")) !== -1) {
+        while (true) {
+          const pending = socket.data.append;
+          if (pending) {
+            // The literal, then the CRLF that ends the command.
+            if (socket.data.buffer.length < pending.size + 2) break;
+            const data = socket.data.buffer.slice(0, pending.size);
+            socket.data.buffer = socket.data.buffer.slice(pending.size + 2);
+            socket.data.append = undefined;
+            appended.push({ folder: pending.folder, flags: pending.flags, data });
+            socket.write(
+              `${pending.tag} OK [APPENDUID ${fixture.uidValidity} ${appended.length}] Append completed\r\n`,
+            );
+            continue;
+          }
+          if ((end = socket.data.buffer.indexOf("\r\n")) === -1) break;
           const line = socket.data.buffer.slice(0, end);
           socket.data.buffer = socket.data.buffer.slice(end + 2);
           const out = handle(line, socket.data);
@@ -327,7 +368,7 @@ export function startFakeImap(
       },
     },
   });
-  return { port: server.port, stop: () => server.stop(true) };
+  return { port: server.port, appended, stop: () => server.stop(true) };
 }
 
 export type SmtpSession = { from: string; to: string[]; data: string };

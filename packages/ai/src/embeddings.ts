@@ -1,4 +1,4 @@
-import { errorDetail, USER_AGENT } from "./shared";
+import { errorDetail, sessionHeader, USER_AGENT } from "./shared";
 
 export type EmbeddingEnv = {
   EMBEDDING_MODEL?: string;
@@ -24,6 +24,7 @@ export async function embed(
       headers: {
         "content-type": "application/json",
         "user-agent": USER_AGENT,
+        ...sessionHeader(),
         ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
       },
       body: JSON.stringify({ model: config.model, input: texts }),

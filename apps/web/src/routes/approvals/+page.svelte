@@ -4,6 +4,7 @@
 	import { client } from '$lib/orpc';
 
 	type Proposal = Awaited<ReturnType<typeof client.approvals.list>>[number];
+	type SendEmail = { from: string; to: string[]; cc: string[]; subject: string; text: string };
 
 	const sessionQuery = authClient.useSession();
 
@@ -78,7 +79,24 @@
 				<button class="rounded-md border border-neutral-800 px-3 py-1" onclick={() => (editing = null)}>Cancel</button>
 			</div>
 		{:else}
-			<pre class="overflow-x-auto text-xs text-neutral-400">{JSON.stringify(proposal.payload, null, 2)}</pre>
+			{#if proposal.actionType === 'send_email'}
+				{@const mail = proposal.payload as SendEmail}
+				<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+					<dt class="text-neutral-400">From</dt>
+					<dd>{mail.from}</dd>
+					<dt class="text-neutral-400">To</dt>
+					<dd>{mail.to.join(', ')}</dd>
+					{#if mail.cc?.length}
+						<dt class="text-neutral-400">Cc</dt>
+						<dd>{mail.cc.join(', ')}</dd>
+					{/if}
+					<dt class="text-neutral-400">Subject</dt>
+					<dd>{mail.subject}</dd>
+				</dl>
+				<pre class="whitespace-pre-wrap text-sm">{mail.text}</pre>
+			{:else}
+				<pre class="overflow-x-auto text-xs text-neutral-400">{JSON.stringify(proposal.payload, null, 2)}</pre>
+			{/if}
 			{#if proposal.error}<p class="text-sm text-red-400">{proposal.error}</p>{/if}
 			{#if actions}
 				<div class="flex gap-2">

@@ -33,6 +33,14 @@ export type ProviderConfig = {
   sessionId?: string;
 };
 
+/**
+ * opencode Go rejects requests without `x-opencode-session`, whatever the wire format.
+ * Every adapter sends it; a call with no conversation gets a one-off id.
+ */
+export const sessionHeader = (config: { sessionId?: string } = {}) => ({
+  "x-opencode-session": config.sessionId || crypto.randomUUID(),
+});
+
 /** Providers such as opencode Go reject generic HTTP-library user agents. */
 export const USER_AGENT = "atlas/0.1.0";
 

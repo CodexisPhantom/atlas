@@ -82,6 +82,19 @@ describe("createProvider", () => {
   });
 });
 
+describe("session header", () => {
+  test("every wire format sends x-opencode-session, even without a conversation", async () => {
+    for (const provider of ["openai", "anthropic", "google"] as const) {
+      const calls = mockFetch(() => sse([]));
+      const ai = createProvider({ AI_PROVIDER: provider, AI_MODEL: "m", AI_API_KEY: "k" });
+      for await (const _ of ai.streamChat([{ role: "user", content: "hi" }])) {
+        // drain
+      }
+      expect(calls[0]?.headers["x-opencode-session"]).toBeTruthy();
+    }
+  });
+});
+
 describe("openai-compatible", () => {
   test("streams text deltas and assembles fragmented tool calls", async () => {
     const calls = mockFetch(() =>
@@ -172,6 +185,7 @@ describe("anthropic", () => {
     expect(await collect("anthropic")).toEqual(expected);
     expect(calls[0]?.url).toBe("https://ai.test/v1/messages");
     expect(calls[0]?.headers["x-api-key"]).toBe("secret-key");
+    expect(calls[0]?.headers["x-opencode-session"]).toBe("chat-session-1");
     const body = calls[0]?.body;
     expect(body.system).toBe("Be brief.");
     expect(body.messages).toEqual([{ role: "user", content: "Weather in Bern?" }]);
@@ -212,6 +226,7 @@ describe("google", () => {
       "https://ai.test/v1/models/test-model:streamGenerateContent?alt=sse",
     );
     expect(calls[0]?.headers["x-goog-api-key"]).toBe("secret-key");
+    expect(calls[0]?.headers["x-opencode-session"]).toBe("chat-session-1");
     const body = calls[0]?.body;
     expect(body.systemInstruction).toEqual({ parts: [{ text: "Be brief." }] });
     expect(body.tools[0].functionDeclarations[0].name).toBe("weather");
@@ -275,6 +290,7 @@ describe("embed", () => {
     expect(calls[0]!.url).toBe("http://x/v1/embeddings");
     expect(calls[0]!.body).toEqual({ model: "m", input: ["a", "b"] });
     expect(calls[0]!.headers.authorization).toBeUndefined();
+    expect(calls[0]!.headers["x-opencode-session"]).toBeTruthy();
   });
 
   test("unset model disables; HTTP errors are readable", async () => {

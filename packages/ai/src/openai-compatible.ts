@@ -2,6 +2,7 @@ import {
   aiError,
   parseArguments,
   postSSE,
+  sessionHeader,
   type ChatMessage,
   type ProviderConfig,
   type StreamEvent,
@@ -35,7 +36,7 @@ export async function* streamOpenAICompatible(
     `${config.baseUrl}/chat/completions`,
     {
       authorization: `Bearer ${config.apiKey}`,
-      ...(config.sessionId && { "x-opencode-session": config.sessionId }),
+      ...sessionHeader(config),
     },
     body,
   )) {

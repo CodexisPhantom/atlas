@@ -1,6 +1,7 @@
 import {
   aiError,
   postSSE,
+  sessionHeader,
   type ChatMessage,
   type ProviderConfig,
   type StreamEvent,
@@ -44,7 +45,7 @@ export async function* streamGoogle(
 
   for await (const data of postSSE(
     `${config.baseUrl}/models/${encodeURIComponent(config.model)}:streamGenerateContent?alt=sse`,
-    { "x-goog-api-key": config.apiKey },
+    { "x-goog-api-key": config.apiKey, ...sessionHeader(config) },
     body,
   )) {
     if (typeof data !== "string") {
