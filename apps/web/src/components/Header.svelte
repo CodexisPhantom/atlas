@@ -9,6 +9,7 @@
 		<nav class="flex gap-4 text-lg">
 			<a href="/" class="hover:text-neutral-400 transition-colors">Home</a>
 			<a href="/dashboard" class="hover:text-neutral-400 transition-colors">Dashboard</a>
+			<a href="/inbox" class="hover:text-neutral-400 transition-colors">Inbox</a>
 			<a href="/chat" class="hover:text-neutral-400 transition-colors">Chat</a>
 			<a href="/approvals" class="hover:text-neutral-400 transition-colors">Approvals</a>
 			<a href="/connectors" class="hover:text-neutral-400 transition-colors">Connectors</a>

@@ -1,7 +1,8 @@
 import type { Database } from "@atlas/db";
 import { mailAccounts, mailMessages, mailThreads, syncState } from "@atlas/db/schema/mail";
-import { and, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import { simpleParser } from "mailparser";
 
 import { withMailAccount } from "./accounts";
 import type { MailConnectionConfig, MailConnector, MailFolder, MailHeader } from "./connector";
@@ -242,6 +243,45 @@ async function syncFolder(
   stats.folders++;
 }
 
+/** Bodies fetched per account per sync. Bounds the cost of a first sync over a big mailbox. */
+export const BODY_BACKFILL_LIMIT = 50;
+/** Stored body cap. A longer body is cut: summaries need the start, not the quoted history. */
+const BODY_MAX_CHARS = 64 * 1024;
+const SNIPPET_CHARS = 200;
+
+/** Plain text of a raw message. mailparser derives it from the HTML part when there is no text part. */
+async function plainTextOf(source: Buffer): Promise<string> {
+  try {
+    return ((await simpleParser(source)).text ?? "").trim().slice(0, BODY_MAX_CHARS);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Fills `body_text` and `snippet` for the newest mirrored messages that have none. An empty
+ * string marks a body that is gone or empty, so it is not fetched again. Rows that already
+ * have a body are never touched, which keeps a re-sync of unchanged data write-free.
+ */
+async function backfillBodies(
+  db: Database,
+  connector: MailConnector,
+  accountId: string,
+): Promise<void> {
+  const pending = await db
+    .select({ id: mailMessages.id, folder: mailMessages.folder, uid: mailMessages.uid })
+    .from(mailMessages)
+    .where(and(eq(mailMessages.accountId, accountId), isNull(mailMessages.bodyText)))
+    .orderBy(sql`${mailMessages.date} desc nulls last`, desc(mailMessages.uid))
+    .limit(BODY_BACKFILL_LIMIT);
+  for (const m of pending) {
+    const source = await connector.fetchBody(m.folder, m.uid);
+    const bodyText = source ? await plainTextOf(source) : "";
+    const snippet = bodyText.replace(/\s+/g, " ").slice(0, SNIPPET_CHARS);
+    await db.update(mailMessages).set({ bodyText, snippet }).where(eq(mailMessages.id, m.id));
+  }
+}
+
 /** Gmail's All Mail holds every message with labels, so syncing other folders would duplicate. */
 function foldersToSync(folders: MailFolder[]): { paths: string[]; allMail: boolean } {
   const all = folders.find((f) => f.specialUse === "\\All" && f.selectable);
@@ -253,7 +293,7 @@ function foldersToSync(folders: MailFolder[]): { paths: string[]; allMail: boole
 /**
  * Mirrors one account into Postgres so reads never reach the provider. Rows are upserted on
  * (account, external id) and only written when a value differs, so a second run over
- * unchanged data writes nothing. `sync_state` moves only when the cursor does.
+ * unchanged data writes nothing (once bodies are backfilled). `sync_state` moves only when the cursor does.
  *
  * A flag change on an already mirrored message is seen only where the server has CONDSTORE
  * (CHANGEDSINCE). Without it only new UIDs arrive. No workaround is built.
@@ -276,6 +316,7 @@ export async function syncMailAccount(
       for (const folder of paths) {
         await syncFolder(db, connector, id, folder, allMail, stats);
       }
+      await backfillBodies(db, connector, id);
       return stats;
     },
     open,

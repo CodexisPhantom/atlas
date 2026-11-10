@@ -2,6 +2,7 @@ import type { Context as ApiContext } from "@atlas/api/context";
 import type { Context as HonoContext } from "hono";
 
 import { encryptionKey } from "./encryption";
+import { mailPrivacy } from "./privacy";
 import { ai, auth, db } from "./services";
 
 const key = encryptionKey();
@@ -19,6 +20,7 @@ export async function createContext({ context }: CreateContextOptions): Promise<
     session,
     ai,
     encryptionKey: key,
+    mailPrivacy,
     client: {
       ip:
         context.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??

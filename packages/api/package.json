@@ -13,6 +13,7 @@
     "@atlas/ai": "workspace:*",
     "@atlas/auth": "workspace:*",
     "@atlas/db": "workspace:*",
+    "@atlas/privacy": "workspace:*",
     "@orpc/client": "catalog:",
     "@orpc/openapi": "catalog:",
     "@orpc/server": "catalog:",
@@ -20,6 +21,7 @@
     "drizzle-orm": "catalog:",
     "evlog": "catalog:",
     "imapflow": "^2.11.0",
+    "mailparser": "^3.14.2",
     "nodemailer": "^10.4.0",
     "zod": "catalog:"
   },
@@ -27,6 +29,7 @@
     "@atlas/config": "workspace:*",
     "@electric-sql/pglite": "0.5.15",
     "@electric-sql/pglite-pgvector": "0.0.16",
+    "@types/mailparser": "^3.9.0",
     "@types/nodemailer": "^8.0.2",
     "typescript": "catalog:"
   }

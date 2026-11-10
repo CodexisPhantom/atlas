@@ -86,7 +86,10 @@ export const syncState = pgTable(
   (table) => [unique("sync_state_account_folder_uq").on(table.accountId, table.folder)],
 );
 
-/** A conversation as mirrored from the provider. */
+export const triageCategories = ["actionable", "fyi", "newsletter", "noise"] as const;
+export type TriageCategory = (typeof triageCategories)[number];
+
+/** A conversation as mirrored from the provider. Triage columns stay null until the model ran. */
 export const mailThreads = pgTable(
   "mail_threads",
   {
@@ -100,6 +103,13 @@ export const mailThreads = pgTable(
     externalId: text("external_id").notNull(),
     subject: text("subject"),
     lastMessageAt: timestamp("last_message_at"),
+    triageCategory: text("triage_category", { enum: triageCategories }),
+    /** Priority 0-100. Higher is more urgent. */
+    triageScore: integer("triage_score"),
+    summary: text("summary"),
+    triagedAt: timestamp("triaged_at"),
+    /** Pseudonymization vault (placeholder <-> real value), AES-GCM sealed. Never sent to a model. */
+    vault: text("vault"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -117,7 +127,7 @@ export type MailAttachment = {
   size?: number;
 };
 
-/** One message's headers, flags, labels and attachment metadata. No body. */
+/** One message's headers, flags, labels and attachment metadata, plus its plain-text body once backfilled. */
 export const mailMessages = pgTable(
   "mail_messages",
   {
@@ -146,6 +156,10 @@ export const mailMessages = pgTable(
     labels: text("labels").array().notNull(),
     size: integer("size"),
     attachments: jsonb("attachments").$type<MailAttachment[]>().notNull(),
+    /** Plain text, capped. Null until backfilled; "" when the body is gone or empty. */
+    bodyText: text("body_text"),
+    /** First ~200 characters of `bodyText`, whitespace collapsed. */
+    snippet: text("snippet"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
