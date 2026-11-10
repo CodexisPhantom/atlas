@@ -2,6 +2,7 @@ import {
   aiError,
   parseArguments,
   postSSE,
+  sessionHeader,
   type ChatMessage,
   type ProviderConfig,
   type StreamEvent,
@@ -48,7 +49,7 @@ export async function* streamAnthropic(
 
   for await (const data of postSSE(
     `${config.baseUrl}/messages`,
-    { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01" },
+    { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01", ...sessionHeader(config) },
     body,
   )) {
     if (typeof data !== "string") {

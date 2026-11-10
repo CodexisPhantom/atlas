@@ -160,13 +160,19 @@ function fit(blocks: string[]): string {
   return blocks.slice(start).join("\n");
 }
 
-export async function ask(ai: AIProvider, system: string, prompt: string): Promise<string> {
+/** `sessionId` keeps one thread on one provider session, so its calls route and cache together. */
+export async function ask(
+  ai: AIProvider,
+  system: string,
+  prompt: string,
+  sessionId?: string,
+): Promise<string> {
   const messages: ChatMessage[] = [
     { role: "system", content: system },
     { role: "user", content: prompt },
   ];
   let text = "";
-  for await (const event of ai.streamChat(messages)) {
+  for await (const event of ai.streamChat(messages, [], sessionId)) {
     if (event.type === "error") throw new Error(event.message);
     if (event.type === "text") text += event.delta;
   }
@@ -215,12 +221,12 @@ export async function triageThread(
     let summary: string | null;
     let sealedVault: string | undefined;
     if (privacy.content === "headers") {
-      result = parseVerdict(await ask(ai, systemFor(privacy), headersPrompt(thread.subject, recent)));
+      result = parseVerdict(await ask(ai, systemFor(privacy), headersPrompt(thread.subject, recent), `mail:${threadId}`));
       summary = result.summary;
     } else {
       const vault = openVault(thread, key);
       const prompt = await pseudonymizedPrompt(thread.subject, recent, vault, privacy);
-      result = parseVerdict(await ask(ai, systemFor(privacy), prompt));
+      result = parseVerdict(await ask(ai, systemFor(privacy), prompt, `mail:${threadId}`));
       // Real values go back locally. A placeholder the vault does not know was invented by the
       // model: keep category and score but drop the summary, rather than store a sentence
       // with a hole or a made-up value.
