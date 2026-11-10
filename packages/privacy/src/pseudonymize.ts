@@ -1,6 +1,7 @@
-import { cleanBody, htmlToText } from "./clean";
-import { detectByRules, detectProtectedUrls } from "./detectors";
+import { cleanBody, htmlToText, normalizeSpaces } from "./clean";
+import { detectByRules, detectProtectedUrls, EMAIL } from "./detectors";
 import { discoverNames, PersonRegistry, personFromAddress } from "./names";
+import { PLACEHOLDER } from "./restore";
 import type { Address, Detector, EntityType, Span } from "./types";
 import { Vault } from "./vault";
 
@@ -70,6 +71,26 @@ function resolveOverlaps(spans: Span[]): Span[] {
   return kept.sort((a, b) => a.start - b.start);
 }
 
+/** Longer bodies are cut before any work: detection is synchronous and the text is untrusted. */
+const MAX_CHARS = 200_000;
+
+type Enabled = Record<EntityType, boolean>;
+
+/**
+ * An e-mail address as the LLM sees it. With EMAIL off, "marie.dupont@x.ch" would still give
+ * the masked name away: the local part is masked and the domain stays.
+ */
+function maskEmail(email: string, vault: Vault, enabled: Enabled): { placeholder: string; text: string } | null {
+  if (enabled.EMAIL) {
+    const placeholder = vault.placeholderFor("EMAIL", email);
+    return { placeholder, text: placeholder };
+  }
+  if (!enabled.PERSON || !personFromAddress({ email })) return null;
+  const at = email.lastIndexOf("@");
+  const placeholder = vault.placeholderFor("EMAIL", email.slice(0, at));
+  return { placeholder, text: placeholder + email.slice(at) };
+}
+
 export async function pseudonymize(
   input: EmailInput,
   vault: Vault,
@@ -77,20 +98,24 @@ export async function pseudonymize(
 ): Promise<PseudonymizeResult> {
   const enabled = { ...DEFAULT_ENTITIES, ...options.entities };
 
-  let text = input.isHtml ? htmlToText(input.body) : input.body;
+  const body = input.body.slice(0, MAX_CHARS);
+  // A placeholder typed by the sender would be restored to a real value of the thread: neutralize it.
+  let text = normalizeSpaces(input.isHtml ? htmlToText(body) : body).replace(PLACEHOLDER, "[placeholder removed]");
   let removedQuote = false;
   if (options.clean !== false) ({ text, removedQuote } = cleanBody(text));
 
-  // Persons: headers first (certain), then heuristics.
+  // Persons: headers first (certain), then the persons already known in the thread, then heuristics.
   const registry = new PersonRegistry();
   for (const a of [input.from, ...(input.to ?? []), ...(input.cc ?? []), ...(input.replyTo ?? [])]) {
-    if (a) registry.add(personFromAddress(a));
+    const p = a ? personFromAddress(a) : null;
+    registry.add(p);
+    // remembered for the next mails of the thread, even when this body does not name the person
+    if (p && enabled.PERSON) vault.registerPerson(p);
   }
+  for (const p of vault.persons()) registry.add(p);
   for (const p of discoverNames(text)) registry.add(p);
   // "marie.dupont@x.ch" in the body → we know Marie Dupont
-  for (const m of text.matchAll(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g)) {
-    registry.add(personFromAddress({ email: m[0] }));
-  }
+  for (const m of text.matchAll(EMAIL)) registry.add(personFromAddress({ email: m[0] }));
 
   const extra = await Promise.all((options.extraDetectors ?? []).map((d) => d(text)));
   const spans = resolveOverlaps([
@@ -105,8 +130,13 @@ export async function pseudonymize(
   let cursor = 0;
   for (const s of spans) {
     out += text.slice(cursor, s.start);
-    const mask = enabled[s.type] && !s.keep;
-    if (mask) {
+    const email = s.type === "EMAIL" && !s.keep ? maskEmail(s.value, vault, enabled) : null;
+    if (email) {
+      out += email.text;
+      masked.push({ type: s.type, placeholder: email.placeholder });
+    } else if (enabled[s.type] && !s.keep && s.type !== "EMAIL") {
+      const known = s.person && registry.persons.get(s.person.key);
+      if (known) vault.registerPerson(known);
       const ph = vault.placeholderFor(s.type, s.value, s.person);
       out += ph;
       masked.push({ type: s.type, placeholder: ph });
@@ -124,7 +154,7 @@ export async function pseudonymize(
 export function pseudonymizeAddress(a: Address, vault: Vault, options: PseudonymizeOptions = {}): string {
   const enabled = { ...DEFAULT_ENTITIES, ...options.entities };
   const p = personFromAddress(a);
-  const name = p && enabled.PERSON ? vault.placeholderFor("PERSON", p.full, { key: p.key, part: "FULL" }) : a.name;
-  const email = enabled.EMAIL ? vault.placeholderFor("EMAIL", a.email) : a.email;
+  const name = p && enabled.PERSON ? vault.registerPerson(p) : a.name;
+  const email = maskEmail(a.email, vault, enabled)?.text ?? a.email;
   return name ? `${name} <${email}>` : email;
 }

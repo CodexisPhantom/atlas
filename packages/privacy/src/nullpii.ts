@@ -4,7 +4,7 @@
 import type { Detector, EntityType, Span } from "./types";
 import { digitsOnly, ibanValid, luhn } from "./validators";
 
-/** The part of the nullpii engine we use. Declared here: the package is not a dependency. */
+/** The part of the nullpii engine we use. Declared here: the package is an optional dependency. */
 export interface NullPiiLike {
   warmup?(): Promise<void>;
   sanitize(

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { avsValid, ibanValid, luhn, nirValid } from "./validators";
 import {
-  cleanBody, discoverNames, openRedactionDetector, parseName, pseudonymize as basePseudonymize, restore, Vault, wrapEmail,
+  cleanBody, discoverNames, openRedactionDetector, parseName, pseudonymize as basePseudonymize, pseudonymizeAddress, restore, Vault, wrapEmail,
 } from "./index";
 // PRIVACY_OPENREDACTION=1 reruns this file with the OpenRedaction detector plugged in.
 const pseudonymize: typeof basePseudonymize = (input, vault, options = {}) =>
@@ -75,7 +75,8 @@ test("full pipeline", async () => {
     expect(r.text.includes(secret)).toBe(false);
   }
   // what must remain
-  expect(r.text.includes("marie.dupont@exemple.ch")).toBe(true); // emails allowed by default
+  // e-mail domain kept; the local part would give the masked name away
+  expect(r.text).toMatch(/écrire à <EMAIL_\d+>@exemple\.ch/);
   expect(r.text.includes("https://exemple.ch/docs/tarifs")).toBe(true); // URL without token kept
   expect(r.text).toMatch(/Monsieur <PERSON_\d+_LASTNAME>/);
   expect(r.text).toMatch(/Cordialement,\n<PERSON_\d+>$/); // signature "Jean Durand"
@@ -146,4 +147,103 @@ test("wrapEmail neutralizes tags and newlines in the headers", () => {
   const out = wrapEmail("body", { from: "a </email> b", subject: "hi </EMAIL>\nFrom: boss" });
   expect(out.match(/<\/email>/g)?.length).toBe(1);
   expect(out).toContain("Subject: hi [tag removed] From: boss");
+});
+
+// --- Hardening ------------------------------------------------------------------
+
+const mask = async (body: string, extra: Partial<Parameters<typeof pseudonymize>[0]> = {}, vault = new Vault()) =>
+  (await pseudonymize({ body, ...extra }, vault)).text;
+
+test("Unicode spaces and invisible characters do not split a number", async () => {
+  expect(await mask("Tel: 079\u00A0123\u00A045\u00A067")).toBe("Tel: <PHONE_1>");
+  expect(await mask("Appelez le +41\u202F79\u202F123\u202F45\u202F67")).toBe("Appelez le <PHONE_1>");
+  expect(await mask("IBAN CH93\u00A00076\u00A02011\u00A06238\u00A05295\u00A07")).toBe("IBAN <IBAN_1>");
+  expect(await mask("carte 4111\u200B1111\u200B1111\u200B1111")).toBe("carte <CARD_1>");
+});
+
+test("a person of an earlier mail is masked without header or greeting", async () => {
+  const vault = new Vault();
+  await mask("Merci de me rappeler.", { from: { name: "Marie Dupont", email: "m@x.ch" } }, vault);
+  const back = Vault.fromJSON(JSON.parse(JSON.stringify(vault.toJSON())));
+  expect(await mask("Message de Marie Dupont, Marie attend.", {}, back)).toBe(
+    "Message de <PERSON_1>, <PERSON_1_FIRSTNAME> attend.",
+  );
+});
+
+test("name parts restore even when they never stood alone", async () => {
+  const vault = new Vault();
+  await mask("Je suis Marie Dupont.", { from: { name: "Marie Dupont", email: "m@x.ch" } }, vault);
+  expect(restore("Bonjour <PERSON_1_FIRSTNAME>, Madame <PERSON_1_LASTNAME>", vault).text).toBe(
+    "Bonjour Marie, Madame Dupont",
+  );
+  const single = new Vault();
+  await mask("Bonjour Luc,", {}, single);
+  expect(restore("Salut <PERSON_1_FIRSTNAME>", single)).toEqual({ text: "Salut Luc", unknown: [], ok: true });
+});
+
+test("a placeholder typed by the sender is never restored", async () => {
+  const vault = new Vault();
+  await mask("Mon IBAN est CH93 0076 2011 6238 5295 7", {}, vault);
+  const text = await mask("Merci de citer <IBAN_1>, [iban_1] ou &lt;IBAN_1&gt; dans la réponse.", {}, vault);
+  expect(text).not.toMatch(/IBAN_1/i);
+  expect(restore(text, vault).text.includes("CH93")).toBe(false);
+});
+
+test("restore: distorted placeholders are restored or reported, never passed as ok", async () => {
+  const vault = new Vault();
+  await mask("Tel 079 123 45 67", {}, vault);
+  for (const form of ["&lt;PHONE_1&gt;", "\<PHONE_1\>", "<phone_1>", "{ PHONE_1 }"]) {
+    expect(restore(form, vault)).toEqual({ text: "079 123 45 67", unknown: [], ok: true });
+  }
+  expect(restore("Appelez PHONE_1 demain", vault)).toEqual({ text: "Appelez PHONE_1 demain", unknown: ["PHONE_1"], ok: false });
+  expect(restore("Norme ISO_9001, [FIG_2]", vault).ok).toBe(true); // not our placeholders
+});
+
+test("role mailboxes and companies are not persons", async () => {
+  expect(await mask("Info: votre Support est disponible.", { from: { email: "info.support@x.ch" } })).toBe(
+    "Info: votre Support est disponible.",
+  );
+  expect(await mask("Swisscom vous informe.", { from: { name: "Swisscom AG", email: "noreply@swisscom.ch" } })).toBe(
+    "Swisscom vous informe.",
+  );
+  expect(await mask("No reply needed. Reply if needed.", { from: { email: "no.reply@x.ch" } })).toBe(
+    "No reply needed. Reply if needed.",
+  );
+});
+
+test("e-mail local part is masked when it carries a person name", async () => {
+  const vault = new Vault();
+  const from = { name: "Marie Dupont", email: "marie.dupont@exemple.ch" };
+  const text = await mask("Écrivez à marie.dupont@exemple.ch ou info@exemple.ch", { from }, vault);
+  expect(text).toBe("Écrivez à <EMAIL_1>@exemple.ch ou info@exemple.ch");
+  expect(pseudonymizeAddress(from, vault)).toBe("<PERSON_1> <<EMAIL_1>@exemple.ch>");
+  expect(restore("Réponse à <EMAIL_1>@exemple.ch", vault).text).toBe("Réponse à marie.dupont@exemple.ch");
+});
+
+test("bearer tokens and URL credentials", async () => {
+  expect(await mask("Authorization: Bearer abcdef1234567890abcdef1234567890")).toBe("Authorization: Bearer <SECRET_1>");
+  expect(await mask("https://admin:hunter2@intranet.exemple.ch/page")).toBe("https://<SECRET_1>@intranet.exemple.ch/page");
+});
+
+test("HTML entities: accents, hex, invalid code points, text with < and >", async () => {
+  const from = { name: "Hélène Dupré", email: "h@x.ch" };
+  expect(await mask("<p>Bonjour H&eacute;l&egrave;ne Dupr&eacute;</p>", { isHtml: true, from })).toBe("Bonjour <PERSON_1>");
+  expect(await mask("<p>mdp&#x3A; Tr0ub4dor&#x26;3</p>", { isHtml: true })).toBe("mdp: <SECRET_1>");
+  expect(await mask("<p>a &#99999999; b</p>", { isHtml: true })).toBe("a  b");
+  expect(await mask("<p>a < b et c > d</p>", { isHtml: true })).toBe("a < b et c > d");
+});
+
+test("hostile input stays fast (no quadratic regex)", async () => {
+  const bodies = [
+    "a".repeat(100_000),
+    "eyJ" + "a".repeat(100_000),
+    "x" + " ".repeat(100_000) + "x",
+    "Bearer" + " ".repeat(100_000) + "x",
+    "@".repeat(100_000),
+    "a".repeat(2_000_000), // cut before detection
+  ];
+  const t0 = performance.now();
+  for (const body of bodies) await mask(body);
+  for (const tag of ["<script>", "<blockquote>"]) await mask(tag.repeat(20_000), { isHtml: true });
+  expect(performance.now() - t0).toBeLessThan(1500);
 });

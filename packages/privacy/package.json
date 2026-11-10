@@ -16,7 +16,9 @@
     "typescript": "catalog:"
   },
   "dependencies": {
-    "@openredaction/core": "1.1.5",
+    "@openredaction/core": "1.1.5"
+  },
+  "optionalDependencies": {
     "nullpii": "^0.5.4",
     "onnxruntime-node": "^1.31.1"
   }

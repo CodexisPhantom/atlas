@@ -53,15 +53,29 @@ export function parseName(display: string): Person | null {
   return { key: normalize(name), full: name, first, last };
 }
 
+// Words of a role mailbox or a company, not of a person: "info.support@", "Swisscom AG", "GitHub Notifications".
+// Without this, common words ("Support", "Reply") are masked in the whole body.
+const NOT_PERSON = new Set(
+  [
+    "info", "infos", "support", "contact", "service", "services", "client", "clients", "customer", "customers",
+    "no", "reply", "noreply", "donotreply", "admin", "team", "equipe", "sales", "hello", "bonjour", "billing",
+    "office", "mail", "news", "newsletter", "notification", "notifications", "help", "aide", "kundendienst",
+    "kunden", "facturation", "compta", "rh", "hr", "jobs", "marketing", "commande", "commandes", "order",
+    "orders", "webmaster", "postmaster", "security", "account", "accounts", "compte", "alert", "alerts",
+    "ag", "sa", "sarl", "gmbh", "sas", "ltd", "inc", "llc", "corp", "kg", "plc", "bv", "nv",
+  ],
+);
+const isPerson = (name: string) => !normalize(name).split(/[^a-z0-9]+/).some((w) => NOT_PERSON.has(w));
+
 /** Name from an address: display name, otherwise "marie.dupont@…" → Marie Dupont. */
 export function personFromAddress(a: Address): Person | null {
-  if (a.name) {
+  if (a.name && isPerson(a.name)) {
     const p = parseName(a.name);
     if (p) return p;
   }
   const local = a.email.split("@")[0] ?? "";
   const m = /^([a-zà-ÿ]{2,})[._\-]([a-zà-ÿ]{2,})$/i.exec(local);
-  if (!m) return null;
+  if (!m || !isPerson(local)) return null;
   return parseName(`${cap(m[1]!)} ${cap(m[2]!)}`);
 }
 

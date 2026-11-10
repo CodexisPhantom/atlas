@@ -13,6 +13,11 @@ export type EntityType =
   | "BIRTHDATE"
   | "NUMBER"; // long unidentified digit run (masked as a precaution)
 
+/** Every entity type, for the placeholder patterns. */
+export const ENTITY_TYPES = [
+  "PERSON", "EMAIL", "PHONE", "IBAN", "CARD", "AVS", "NIR", "SECRET", "URL", "IP", "ADDRESS", "BIRTHDATE", "NUMBER",
+] as const satisfies readonly EntityType[];
+
 export type NamePart = "FULL" | "FIRSTNAME" | "LASTNAME";
 
 export interface Span {
