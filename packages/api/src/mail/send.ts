@@ -36,7 +36,7 @@ function sendEmailExecutor(
     }
     const mail = parsed.data;
     const [account] = await db
-      .select({ email: mailAccounts.email })
+      .select({ email: mailAccounts.email, provider: mailAccounts.provider })
       .from(mailAccounts)
       .where(and(eq(mailAccounts.id, mail.accountId), eq(mailAccounts.userId, proposal.userId)));
     if (!account) throw new MailAccountNotFoundError();
@@ -46,16 +46,20 @@ function sendEmailExecutor(
       mail.accountId,
       proposal.userId,
       (connector) =>
-        connector.send({
-          from: account.email,
-          to: mail.to,
-          cc: mail.cc,
-          subject: mail.subject,
-          text: mail.text,
-          inReplyTo: mail.inReplyTo,
-          references: mail.references,
-          messageId: `<${proposal.id}@atlas.local>`,
-        }),
+        connector.send(
+          {
+            from: account.email,
+            to: mail.to,
+            cc: mail.cc,
+            subject: mail.subject,
+            text: mail.text,
+            inReplyTo: mail.inReplyTo,
+            references: mail.references,
+            // The sender's own domain: a made-up one such as `.local` reads as spam.
+            messageId: `<${proposal.id}@${account.email.split("@")[1]}>`,
+          },
+          { saveToSent: account.provider !== "gmail" },
+        ),
       open,
     );
     return result;

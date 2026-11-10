@@ -32,18 +32,23 @@ function model(reply: string) {
   return { ai, prompt: () => seen[0]!.map((m) => m.content).join("\n") };
 }
 
-async function seed() {
+async function seed(provider: "gmail" | "infomaniak" = "gmail") {
   const db = await createTestDb("u1");
   const account = await createMailAccount(db, key, {
     userId: "u1",
-    provider: "gmail",
+    provider,
     email: "me@x.com",
     username: credentials.user,
     password: credentials.pass,
   });
   const [thread] = await db
     .insert(mailThreads)
-    .values({ accountId: account.id, externalId: "t", subject: "Invoice", lastMessageAt: new Date() })
+    .values({
+      accountId: account.id,
+      externalId: "t",
+      subject: "Invoice",
+      lastMessageAt: new Date(),
+    })
     .returning();
   await db.insert(mailMessages).values({
     accountId: account.id,
@@ -99,7 +104,10 @@ describe("draftReply", () => {
 
   test("does not double the Re: prefix and rejects a foreign thread", async () => {
     const { db, threadId } = await seed();
-    await db.update(mailThreads).set({ subject: "RE: Invoice" }).where(eq(mailThreads.id, threadId));
+    await db
+      .update(mailThreads)
+      .set({ subject: "RE: Invoice" })
+      .where(eq(mailThreads.id, threadId));
     const p = await draftReply(db, model("ok").ai, "u1", threadId, opts);
     expect(p.payload.subject).toBe("RE: Invoice");
     await expect(draftReply(db, model("ok").ai, "u2", threadId, opts)).rejects.toThrow(
@@ -135,8 +143,8 @@ describe("send_email executor", () => {
     servers = [];
   });
 
-  function fakeMail() {
-    const imap = startFakeImap(imapFixtures.gmail, credentials);
+  function fakeMail(provider: "gmail" | "infomaniak" = "gmail") {
+    const imap = startFakeImap(imapFixtures[provider], credentials);
     const smtp = startFakeSmtp("smtp.test", credentials);
     servers.push(imap, smtp);
     const open = (config: MailConnectionConfig) =>
@@ -145,7 +153,7 @@ describe("send_email executor", () => {
         imap: { host: "127.0.0.1", port: imap.port, tls: "off" },
         smtp: { host: "127.0.0.1", port: smtp.port, tls: "off" },
       });
-    return { smtp, open };
+    return { imap, smtp, open };
   }
 
   async function approved(db: Database, threadId: string, edit?: Record<string, unknown>) {
@@ -164,14 +172,35 @@ describe("send_email executor", () => {
     await executeProposal(db, p.id, executors);
     expect(smtp.sent).toHaveLength(1);
     expect(smtp.sent[0]!.to).toEqual(["ann@x.com"]);
-    expect(smtp.sent[0]!.data).toContain(`Message-ID: <${p.id}@atlas.local>`);
+    expect(smtp.sent[0]!.data).toContain(`Message-ID: <${p.id}@x.com>`);
     expect(smtp.sent[0]!.data).toContain("In-Reply-To: <m1@x.com>");
     const done = runs.find((r) => r.status === "executed")!;
     expect(done.result).toEqual({
-      messageId: `<${p.id}@atlas.local>`,
+      messageId: `<${p.id}@x.com>`,
       accepted: ["ann@x.com"],
       rejected: [],
+      savedToSent: false,
     });
+  });
+
+  test("Gmail files its own copy: nothing is appended to Sent", async () => {
+    const { db, threadId } = await seed();
+    const { imap, open } = fakeMail();
+    const p = await approved(db, threadId);
+    await executeProposal(db, p.id, createExecutors(db, key, open));
+    expect(imap.appended).toHaveLength(0);
+  });
+
+  test("other providers get the sent message appended to Sent, as sent", async () => {
+    const { db, threadId } = await seed("infomaniak");
+    const { imap, smtp, open } = fakeMail("infomaniak");
+    const p = await approved(db, threadId);
+    const done = await executeProposal(db, p.id, createExecutors(db, key, open));
+    expect(done.result).toMatchObject({ savedToSent: true });
+    expect(imap.appended).toHaveLength(1);
+    expect(imap.appended[0]).toMatchObject({ folder: "Sent", flags: ["\\Seen"] });
+    expect(imap.appended[0]!.data.trimEnd()).toBe(smtp.sent[0]!.data.trimEnd());
+    expect(imap.appended[0]!.data).toContain(`Message-ID: <${p.id}@x.com>`);
   });
 
   test("a failed send marks the proposal failed", async () => {
