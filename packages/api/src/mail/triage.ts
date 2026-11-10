@@ -84,9 +84,11 @@ function headersPrompt(threadSubject: string | null, messages: Message[]): strin
   );
 }
 
-/** Cuts to `max` characters without leaving half a placeholder such as `<PHONE_`. */
+/** Cuts to `max` characters (-1: no cut) without leaving half a placeholder such as `<PHONE_`. */
 function cut(text: string, max: number): string {
-  const out = text.replace(/\s+/g, " ").trim().slice(0, max);
+  let out = text.replace(/\s+/g, " ").trim();
+  if (max < 0) return out;
+  out = out.slice(0, max);
   const open = out.lastIndexOf("<");
   return open > out.lastIndexOf(">") ? out.slice(0, open).trimEnd() : out;
 }
@@ -115,7 +117,7 @@ async function pseudonymizedPrompt(
     const from = toAddress(m.from[0]);
     const subject = m.subject ?? threadSubject;
     const body =
-      privacy.bodyChars > 0
+      privacy.bodyChars !== 0
         ? (
             await pseudonymize(
               { body: m.bodyText ?? m.snippet ?? "", from, to: toAddresses(m.to), cc: toAddresses(m.cc) },

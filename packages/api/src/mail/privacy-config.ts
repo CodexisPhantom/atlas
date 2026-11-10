@@ -8,7 +8,7 @@ export type MailPrivacyConfig = {
   openRedaction: boolean;
   /** Per-type masking overrides on top of the package defaults. */
   entities: Partial<Record<EntityType, boolean>>;
-  /** Characters of masked body per message. */
+  /** Characters of masked body per message. 0: no body, -1: the whole body. */
   bodyChars: number;
 };
 

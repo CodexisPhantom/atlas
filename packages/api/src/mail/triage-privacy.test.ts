@@ -179,6 +179,14 @@ describe("pseudonymized mode", () => {
     expect(m.user()).not.toContain("Appelez-moi au +41");
   });
 
+  test("bodyChars -1 sends the whole masked body", async () => {
+    const { db, id } = await seed("Call", BODY);
+    const m = spy(verdict("a"));
+    await triageThread(db, m.ai, id, { privacy: { ...PSEUDO, bodyChars: -1 }, key });
+    expect(m.user()).toContain("Cordialement");
+    expect(m.user()).not.toContain("+41");
+  });
+
   test("bodyChars 0 sends no body at all", async () => {
     const { db, id } = await seed("Call", BODY);
     const m = spy(verdict("a"));
