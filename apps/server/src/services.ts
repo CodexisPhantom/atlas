@@ -1,4 +1,4 @@
-import { createProvider, type AIProvider } from "@atlas/ai";
+import { createEmbedder, createProvider, type AIProvider, type Embedder } from "@atlas/ai";
 import { createAuth } from "@atlas/auth";
 import { createDb } from "@atlas/db";
 
@@ -15,3 +15,6 @@ export const ai: AIProvider | null = (() => {
     return null;
   }
 })();
+
+/** Null when EMBEDDING_MODEL is unset: search then uses full text only. */
+export const embedder: Embedder | null = createEmbedder(ENV);

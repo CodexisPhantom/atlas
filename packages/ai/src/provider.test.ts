@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 
-import { createProvider, type ProviderName, type StreamEvent } from "./provider";
+import { createEmbedder, createProvider, embed, type ProviderName, type StreamEvent } from "./provider";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -254,5 +254,32 @@ describe("error paths", () => {
     expect(await collect("openai")).toEqual([
       { type: "error", message: "AI request failed: provider returned 502: Bad Gateway" },
     ]);
+  });
+});
+
+describe("embed", () => {
+  test("posts the batch, sorts by index, sends the key only when set", async () => {
+    const calls = mockFetch(() =>
+      Response.json({
+        data: [
+          { index: 1, embedding: [3, 4] },
+          { index: 0, embedding: [1, 2] },
+        ],
+      }),
+    );
+    const embedder = createEmbedder({ EMBEDDING_MODEL: "m", EMBEDDING_BASE_URL: "http://x/v1/" })!;
+    expect(await embedder.embed(["a", "b"])).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
+    expect(calls[0]!.url).toBe("http://x/v1/embeddings");
+    expect(calls[0]!.body).toEqual({ model: "m", input: ["a", "b"] });
+    expect(calls[0]!.headers.authorization).toBeUndefined();
+  });
+
+  test("unset model disables; HTTP errors are readable", async () => {
+    expect(createEmbedder({})).toBeNull();
+    mockFetch(() => Response.json({ error: { message: "bad model" } }, { status: 404 }));
+    await expect(embed(["a"], { model: "m", baseUrl: "http://x" })).rejects.toThrow("404: bad model");
   });
 });

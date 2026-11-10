@@ -9,6 +9,8 @@ import type {
   ToolDefinition,
 } from "./shared";
 
+export { createEmbedder, embed } from "./embeddings";
+export type { Embedder, EmbeddingEnv } from "./embeddings";
 export type * from "./shared";
 
 const defaultBaseUrls: Record<ProviderName, string> = {

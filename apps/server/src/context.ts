@@ -3,7 +3,7 @@ import type { Context as HonoContext } from "hono";
 
 import { encryptionKey } from "./encryption";
 import { mailPrivacy } from "./privacy";
-import { ai, auth, db } from "./services";
+import { ai, auth, db, embedder } from "./services";
 
 const key = encryptionKey();
 
@@ -19,6 +19,7 @@ export async function createContext({ context }: CreateContextOptions): Promise<
     db,
     session,
     ai,
+    embedder,
     encryptionKey: key,
     mailPrivacy,
     client: {
