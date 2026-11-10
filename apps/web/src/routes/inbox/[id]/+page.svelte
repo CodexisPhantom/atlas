@@ -39,6 +39,9 @@
 	let draftText = $state('');
 	let drafting = $state(false);
 	let acting = $state(false);
+	/** Reply panel feedback, shown next to its buttons rather than at the top of the page. */
+	let replyError = $state<string | null>(null);
+	let sent = $state<string | null>(null);
 
 	const editable = $derived(draft?.status === 'pending' || draft?.status === 'edited');
 
@@ -95,7 +98,8 @@
 		const threadId = thread.id;
 		// Redraft drops the previous pending draft so it does not linger in approvals.
 		const stale = editable && draft ? draft.id : null;
-		error = null;
+		replyError = null;
+		sent = null;
 		drafting = true;
 		try {
 			if (stale) {
@@ -111,7 +115,7 @@
 				})
 			);
 		} catch (err) {
-			error = (err as Error).message;
+			replyError = (err as Error).message;
 		} finally {
 			drafting = false;
 		}
@@ -123,31 +127,51 @@
 		const original = draft.payload as SendPayload;
 		const payload = { ...original, to: list(draftTo), subject: draftSubject, text: draftText };
 		if (!payload.to.length) {
-			error = 'Add at least one recipient';
+			replyError = 'Add at least one recipient';
 			return;
 		}
-		error = null;
+		replyError = null;
 		acting = true;
 		try {
 			if (JSON.stringify(payload) !== JSON.stringify(original)) await client.approvals.edit({ id, payload });
-			draft = await client.approvals.approve({ id });
+			const done = await client.approvals.approve({ id });
+			if (done.status === 'executed') {
+				sent = `Sent to ${payload.to.join(', ')}`;
+				draft = null;
+				refresh();
+			} else {
+				draft = done;
+				replyError = done.error ?? `Not sent (status ${done.status})`;
+			}
 		} catch (err) {
-			error = (err as Error).message;
+			replyError = (err as Error).message;
 		} finally {
 			acting = false;
+		}
+	}
+
+	/** Syncs the account so the sent reply shows up in the thread. Best effort. */
+	async function refresh() {
+		if (!thread) return;
+		const { id, accountId } = thread;
+		try {
+			await client.mail.sync({ id: accountId });
+			thread = await client.mail.thread({ id });
+		} catch {
+			// the reply is sent; it shows after the next sync
 		}
 	}
 
 	async function discard() {
 		if (!draft) return;
 		const { id } = draft;
-		error = null;
+		replyError = null;
 		acting = true;
 		try {
 			await client.approvals.reject({ id });
 			draft = null;
 		} catch (err) {
-			error = (err as Error).message;
+			replyError = (err as Error).message;
 		} finally {
 			acting = false;
 		}
@@ -231,6 +255,8 @@
 					>
 					<span class="text-xs text-neutral-400">The draft also sits in <a href="/approvals" class="underline hover:text-neutral-100">approvals</a>.</span>
 				</div>
+				{#if replyError}<p class="text-sm text-red-400">{replyError}</p>{/if}
+				{#if sent}<p class="rounded-md border border-green-900 px-3 py-2 text-sm text-green-400">{sent}</p>{/if}
 
 				{#if draft}
 					<div class="space-y-2">
@@ -241,8 +267,6 @@
 							bind:value={draftText}
 							disabled={!editable || acting}
 						></textarea>
-						{#if draft.status === 'executed'}<p class="text-sm text-green-400">Sent</p>{/if}
-						{#if draft.status === 'failed'}<p class="text-sm text-red-400">{draft.error ?? 'Send failed'}</p>{/if}
 						{#if editable}
 							<div class="flex gap-2">
 								<button class="rounded-md bg-neutral-100 px-3 py-1 text-neutral-900 disabled:opacity-50" disabled={acting} onclick={send}>{acting ? 'Sending...' : 'Send'}</button>
