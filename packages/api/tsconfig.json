@@ -8,5 +8,5 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../db" }, { "path": "../auth" }, { "path": "../ai" }]
+  "references": [{ "path": "../db" }, { "path": "../auth" }, { "path": "../ai" }, { "path": "../privacy" }]
 }

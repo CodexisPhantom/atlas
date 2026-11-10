@@ -108,6 +108,8 @@ export const mailThreads = pgTable(
     triageScore: integer("triage_score"),
     summary: text("summary"),
     triagedAt: timestamp("triaged_at"),
+    /** Pseudonymization vault (placeholder <-> real value), AES-GCM sealed. Never sent to a model. */
+    vault: text("vault"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()

@@ -13,7 +13,11 @@ import {
   retriageThread,
   TriageUnavailableError,
 } from "./inbox";
+import { HEADERS_ONLY } from "./privacy-config";
 import { triagePendingThreads, triageThread } from "./triage";
+
+const opts = { privacy: HEADERS_ONLY, key: new Uint8Array(32) };
+const withBodies = { ...opts, privacy: { ...HEADERS_ONLY, content: "pseudonymized" as const } };
 
 /** A fresh database with users u1 and u2. */
 async function freshDb(): Promise<Database> {
@@ -95,7 +99,7 @@ describe("triage", () => {
   test("stores category, clamped score and summary; handles fenced JSON", async () => {
     const db = await freshDb();
     const id = await seed(db, "u1", "t1", "2026-11-01T00:00:00Z");
-    expect(await triageThread(db, fake("```json\n" + good + "\n```"), id)).toEqual({ error: null });
+    expect(await triageThread(db, fake("```json\n" + good + "\n```"), id, opts)).toEqual({ error: null });
     const t = await threadRow(db, id);
     expect(t).toMatchObject({
       triageCategory: "actionable",
@@ -108,10 +112,10 @@ describe("triage", () => {
   test("garbage and AI errors store nothing", async () => {
     const db = await freshDb();
     const id = await seed(db, "u1", "t2", "2026-11-01T00:00:00Z");
-    expect((await triageThread(db, fake("not json"), id)).error).toBeString();
+    expect((await triageThread(db, fake("not json"), id, opts)).error).toBeString();
     const badCategory = '{"category":"x","score":1,"summary":"s"}';
-    expect((await triageThread(db, fake(badCategory), id)).error).toBeString();
-    expect((await triageThread(db, fake({ error: "boom" }), id)).error).toBe("boom");
+    expect((await triageThread(db, fake(badCategory), id, opts)).error).toBeString();
+    expect((await triageThread(db, fake({ error: "boom" }), id, opts)).error).toBe("boom");
     expect((await threadRow(db, id)).triagedAt).toBeNull();
   });
 
@@ -119,7 +123,7 @@ describe("triage", () => {
     const db = await freshDb();
     const ready = await seed(db, "u1", "ready", "2026-11-02T00:00:00Z");
     await seed(db, "u1", "nobody", "2026-11-03T00:00:00Z", null);
-    const run = (ai: AIProvider) => triagePendingThreads(db, ai, { limit: 10 });
+    const run = (ai: AIProvider) => triagePendingThreads(db, ai, { limit: 10, ...withBodies });
     expect(await run(fake(good))).toEqual({ triaged: 1, failed: 0 });
     expect(await run(fake(good))).toEqual({ triaged: 0, failed: 0 });
     await db
@@ -132,7 +136,7 @@ describe("triage", () => {
   test("a thread the model fails on is not retried until a newer message", async () => {
     const db = await freshDb();
     await seed(db, "u1", "broken", "2026-11-02T00:00:00Z");
-    const run = (ai: AIProvider) => triagePendingThreads(db, ai, { limit: 10 });
+    const run = (ai: AIProvider) => triagePendingThreads(db, ai, { limit: 10, ...opts });
     expect(await run(fake("not json"))).toEqual({ triaged: 0, failed: 1 });
     expect(await run(fake(good))).toEqual({ triaged: 0, failed: 0 });
   });
@@ -182,13 +186,13 @@ describe("inbox", () => {
     const db = await freshDb();
     const mine = await seed(db, "u1", "mine", "2026-11-05T00:00:00Z");
     const theirs = await seed(db, "u2", "theirs", "2026-11-06T00:00:00Z");
-    await expect(retriageThread(db, null, "u1", mine)).rejects.toBeInstanceOf(
+    await expect(retriageThread(db, null, "u1", mine, opts)).rejects.toBeInstanceOf(
       TriageUnavailableError,
     );
-    await expect(retriageThread(db, fake(good), "u1", theirs)).rejects.toBeInstanceOf(
+    await expect(retriageThread(db, fake(good), "u1", theirs, opts)).rejects.toBeInstanceOf(
       MailThreadNotFoundError,
     );
-    const done = await retriageThread(db, fake(good), "u1", mine);
+    const done = await retriageThread(db, fake(good), "u1", mine, opts);
     expect(done.error).toBeNull();
     expect(done.thread.triageCategory).toBe("actionable");
   });

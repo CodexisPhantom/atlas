@@ -147,7 +147,12 @@ export const mailRouter = {
   triage: protectedProcedure
     .input(id)
     .handler(({ context, input }) =>
-      guard(() => retriageThread(context.db, context.ai, context.session.user.id, input.id)),
+      guard(() =>
+        retriageThread(context.db, context.ai, context.session.user.id, input.id, {
+          privacy: context.mailPrivacy,
+          key: context.encryptionKey,
+        }),
+      ),
     ),
 
   removeAccount: protectedProcedure

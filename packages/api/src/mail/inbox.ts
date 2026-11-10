@@ -10,7 +10,7 @@ import {
 } from "@atlas/db/schema/mail";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
-import { triageThread } from "./triage";
+import { triageThread, type TriageOptions } from "./triage";
 
 export class MailThreadNotFoundError extends Error {
   constructor() {
@@ -181,9 +181,10 @@ export async function retriageThread(
   ai: AIProvider | null,
   userId: string,
   id: string,
+  options: TriageOptions,
 ): Promise<{ thread: ThreadDetail; error: string | null }> {
   await getThread(db, userId, id);
   if (!ai) throw new TriageUnavailableError();
-  const { error } = await triageThread(db, ai, id);
+  const { error } = await triageThread(db, ai, id, options);
   return { thread: await getThread(db, userId, id), error };
 }
