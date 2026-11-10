@@ -29,7 +29,8 @@ function scan(re: RegExp, text: string, type: EntityType, opts: ScanOpts = {}): 
 
 // --- Contact -----------------------------------------------------------------
 
-const EMAIL = /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g;
+// Bounded, with a lookbehind: linear time on a long unbroken run (inline base64).
+export const EMAIL = /(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,}/g;
 
 // Phones, AVS, NIR, cards, IBAN: see numbers.ts (tolerant of "human" formats).
 
@@ -47,6 +48,9 @@ const TOKEN_PATTERNS: RegExp[] = [
   /\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+/g, // JWT
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
+// Secret in capture group 1. No lookbehind: `(?<=Bearer\s+)` is quadratic on a long run of spaces.
+const BEARER = /\b[Bb]earer\s+([A-Za-z0-9._~+\/\-]{16,}=*)/gd; // "Authorization: Bearer …"
+const USERINFO = /\bhttps?:\/\/([^\/?#@\s]*:[^\/?#@\s]*)@/gid; // https://user:password@host
 
 const SECRET_KW = String.raw`(mot de passe|mdp|password|passwort|kennwort|pwd|passcode|code(?:\s+(?:pin|secret|d['’]accès|de\s+(?:vérification|verification|confirmation|sécurité|securite|validation|connexion|activation)))?|pin|otp|token|jeton|clé\s+(?:api|d['’]accès|secrète)|api[\s_\-]?key|secret|identifiant|login|username|nom\s+d['’]utilisateur)`;
 const SECRET_KV = new RegExp(
@@ -126,6 +130,8 @@ export function detectByRules(text: string, opts: RuleOptions = {}): Span[] {
     ...detectNumbers(text, opts),
     ...scan(IPV4, text, "IP", { validate: ipv4Valid }),
     ...TOKEN_PATTERNS.flatMap((re) => scan(re, text, "SECRET")),
+    ...scan(BEARER, text, "SECRET", { group: 1 }),
+    ...scan(USERINFO, text, "SECRET", { group: 1 }),
     ...scan(SECRET_KV, text, "SECRET", {
       group: 2,
       trimEnd: /[.!?)\]]+$/,

@@ -28,7 +28,7 @@ function reservedZones(text: string): Array<[number, number]> {
   // 2026-11-09
   add(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g, (m) => isDate(+m[3]!, +m[2]!, +m[1]!));
   // 14:30  14h30  14h
-  add(/(?<!\d)([01]?\d|2[0-3])\s?[:h]\s?([0-5]\d)?(?![\d])/g, (m) => m[0].includes(":") || /h/.test(m[0]));
+  add(/(?<!\d)([01]?\d|2[0-3])\s?[:h]\s?([0-5]\d)?(?![\d])/g);
   // amounts: CHF 1'250.50 · 12 500 CHF · 30 € · 15%
   const CUR = String.raw`(?:CHF|EUR|USD|GBP|Fr\.|frs?\.?|francs?|euros?|€|\$|£|%)`;
   add(new RegExp(String.raw`${CUR}\s?\d{1,3}(?:['’ .,]?\d{3})*(?:[.,]\d{1,2}|\.[-–])?`, "gi"));
