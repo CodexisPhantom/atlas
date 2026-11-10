@@ -8,3 +8,4 @@ export type { EmailInput, PseudonymizeOptions, PseudonymizeResult } from "./pseu
 export { restore, type RestoreResult } from "./restore";
 export { PRIVACY_RULES, UNTRUSTED_RULES, wrapEmail } from "./prompt";
 export { openRedactionDetector, OPENREDACTION_TYPES } from "./openredaction";
+export { nullPiiDetector, nullPiiType, type NullPiiLike, type NullPiiDetectorOptions } from "./nullpii";

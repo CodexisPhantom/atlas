@@ -35,7 +35,7 @@ test("a tick triages after syncing, only when a model is configured", async () =
 });
 
 test("a tick hands the privacy config and key to triage", async () => {
-  const privacy = { content: "pseudonymized", openRedaction: false, entities: {}, bodyChars: 9 } as const;
+  const privacy = { content: "pseudonymized", openRedaction: false, nullPii: { enabled: false, minScore: 0.5 }, entities: {}, bodyChars: 9 } as const;
   const key = new Uint8Array(32);
   let seen: unknown;
   const triage = async (_db: unknown, _ai: unknown, o: unknown) => ((seen = o), { triaged: 0, failed: 0 });

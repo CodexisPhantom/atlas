@@ -209,6 +209,47 @@ describe("pseudonymized mode", () => {
   });
 });
 
+describe("nullpii detector in triage", () => {
+  const fakeLoad = (): NonNullable<MailPrivacyConfig["nullPii"]["load"]> => async () => ({
+    async sanitize(text) {
+      const start = text.indexOf("Sophie");
+      const spans = start < 0 ? [] : [{ start, end: start + 6, label: "private_person", score: 0.9, text: "Sophie" }];
+      return { sessionId: "s", spans };
+    },
+    destroySession() {},
+  });
+
+  test("masks a name the rules miss and the vault restores it", async () => {
+    const { db, id } = await seed("Hier", "j'ai vu Sophie hier");
+    const off = spy(verdict("a"));
+    await triageThread(db, off.ai, id, { privacy: PSEUDO, key });
+    expect(off.user()).toContain("Sophie");
+
+    const privacy = { ...PSEUDO, nullPii: { enabled: true, minScore: 0.5, load: fakeLoad() } };
+    const m = spy(verdict("Parler à <PERSON_2>."));
+    expect(await triageThread(db, m.ai, id, { privacy, key })).toEqual({ error: null });
+    expect(m.user()).not.toContain("Sophie");
+    expect(m.user()).toContain("<PERSON_");
+    const placeholder = m.user().match(/<PERSON_\d+>/g)!.find((p) => !off.user().includes(p));
+    expect(placeholder).toBeDefined();
+    const again = spy(verdict(`Parler à ${placeholder}.`));
+    await triageThread(db, again.ai, id, { privacy, key });
+    expect((await row(db, id)).summary).toBe("Parler à Sophie.");
+  });
+
+  test("a failing loader returns the error and never calls the AI", async () => {
+    const { db, id } = await seed("Hier", "j'ai vu Sophie hier");
+    const m = spy(verdict("a"));
+    const load = async () => {
+      throw new Error("nullpii is not installed");
+    };
+    const privacy = { ...PSEUDO, nullPii: { enabled: true, minScore: 0.5, load } };
+    expect(await triageThread(db, m.ai, id, { privacy, key })).toEqual({ error: "nullpii is not installed" });
+    expect(m.seen).toHaveLength(0);
+    expect((await row(db, id)).triagedAt).toBeNull();
+  });
+});
+
 describe("PRIVACY_ENTITIES parsing", () => {
   test("valid lists", () => {
     expect(parseEntityOverrides(undefined)).toEqual({});

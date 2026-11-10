@@ -89,13 +89,21 @@ async function draftReply(mail: Mail) {
 
 The vault is **stored per thread, encrypted** (`mail_threads.vault`). There is no separate vault key: `Vault.toJSON()` output is sealed with `encryptSecret` / `decryptSecret` from `@atlas/db/secret` and the app's `ENCRYPTION_KEY`, the same as other secrets in the app. The key comes from an environment variable, never from the database.
 
-The real implementation is `packages/api/src/mail/triage.ts`. It is driven by the env vars `MAIL_AI_CONTENT` (`headers` by default: the model sees no body at all), `PRIVACY_OPENREDACTION`, `PRIVACY_ENTITIES` and `PRIVACY_BODY_CHARS`.
+The real implementation is `packages/api/src/mail/triage.ts`. It is driven by the env vars `MAIL_AI_CONTENT` (`headers` by default: the model sees no body at all), `PRIVACY_OPENREDACTION`, `PRIVACY_NULLPII`, `PRIVACY_ENTITIES` and `PRIVACY_BODY_CHARS`.
 
 ### OpenRedaction (optional extra detector)
 
 `extraDetectors: [openRedactionDetector()]` adds [`@openredaction/core`](https://www.npmjs.com/package/@openredaction/core), loaded lazily on first use. Only its detections are used (type and offsets); its own random markers are ignored so the vault keeps placeholders stable. An allowlist maps API keys and tokens, crypto wallets (`SECRET`), IPv6 and MAC addresses (`IP`), license plates (`NUMBER`) and dates of birth (`BIRTHDATE`). Its NAME, phone, date, ZIP and number patterns are dropped: they are noisy and clash with the protected dates, amounts and times. `bun run test:openredaction` reruns the suite with the detector plugged into every test.
 
 For **triage**, send only the pseudonymized sender, the subject and the first ~500 characters of `safeBody`.
+
+### nullpii (optional extra detector)
+
+`extraDetectors: [nullPiiDetector({ modelDir, minScore })]` adds [`nullpii`](https://www.npmjs.com/package/nullpii), a fine-tuned GLiNER model. It finds what the rules cannot: names in free text ("j'ai vu Sophie hier"), plus addresses, URLs, IPs, secrets, account and ID numbers. Dates, organizations, occupations and similar labels are dropped. Spans under `minScore` (default 0.5) are dropped. Only type and offsets are used, and each nullpii session is destroyed right after the call.
+
+Caveats: the first use downloads a 1.2 GB model (to `~/.cache/nullpii`, or `modelDir`), it needs a lot of RAM, and a desktop CPU takes about 0.4 s per 2000 characters. The package is pre-1.0 with a single maintainer. It is not a dependency: if it is missing, the detector throws a readable error (triage fails for that thread, nothing is sent unmasked). Whether `onnxruntime-node` loads under Bun is not verified.
+
+To enable: run `bun add nullpii onnxruntime-node` in `packages/privacy` (Linux x64: set `ONNXRUNTIME_NODE_INSTALL=skip` first, to avoid the CUDA download), then set `PRIVACY_NULLPII=true` (and optionally `PRIVACY_NULLPII_MODEL_DIR`, `PRIVACY_NULLPII_MIN_SCORE`) with `MAIL_AI_CONTENT=pseudonymized`.
 
 ## Limits
 

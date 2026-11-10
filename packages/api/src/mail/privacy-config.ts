@@ -1,4 +1,4 @@
-import { DEFAULT_ENTITIES, type EntityType } from "@atlas/privacy";
+import { DEFAULT_ENTITIES, type EntityType, type NullPiiDetectorOptions } from "@atlas/privacy";
 
 /** What triage may send to the model, and how mail text is masked first. Built once at boot. */
 export type MailPrivacyConfig = {
@@ -6,6 +6,8 @@ export type MailPrivacyConfig = {
   content: "headers" | "pseudonymized";
   /** Also run the OpenRedaction detector. Only used in `pseudonymized` mode. */
   openRedaction: boolean;
+  /** Also run the nullpii detector (free-text names). Only used in `pseudonymized` mode. Needs the optional `nullpii` package. */
+  nullPii: { enabled: boolean; modelDir?: string; minScore: number; load?: NullPiiDetectorOptions["load"] };
   /** Per-type masking overrides on top of the package defaults. */
   entities: Partial<Record<EntityType, boolean>>;
   /** Characters of masked body per message. 0: no body, -1: the whole body. */
@@ -16,6 +18,7 @@ export type MailPrivacyConfig = {
 export const HEADERS_ONLY: MailPrivacyConfig = {
   content: "headers",
   openRedaction: false,
+  nullPii: { enabled: false, minScore: 0.5 },
   entities: {},
   bodyChars: 500,
 };

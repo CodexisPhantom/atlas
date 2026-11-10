@@ -8,6 +8,7 @@ import {
   type MailParty,
 } from "@atlas/db/schema/mail";
 import {
+  nullPiiDetector,
   openRedactionDetector,
   PRIVACY_RULES,
   pseudonymize,
@@ -97,6 +98,13 @@ const toAddress = (p?: MailParty) => (p?.address ? { name: p.name, email: p.addr
 const toAddresses = (ps: MailParty[]) => ps.flatMap((p) => toAddress(p) ?? []);
 
 let openRedaction: Detector | undefined;
+// One nullpii engine per privacy config (the model load is slow).
+const nullPiiDetectors = new WeakMap<MailPrivacyConfig, Detector>();
+function nullPii(privacy: MailPrivacyConfig): Detector {
+  let d = nullPiiDetectors.get(privacy);
+  if (!d) nullPiiDetectors.set(privacy, (d = nullPiiDetector(privacy.nullPii)));
+  return d;
+}
 
 /**
  * Masked sender, subject and body excerpt per message. Everything is masked BEFORE the cut,
@@ -110,7 +118,10 @@ async function pseudonymizedPrompt(
 ): Promise<string> {
   const options = {
     entities: privacy.entities,
-    extraDetectors: privacy.openRedaction ? [(openRedaction ??= openRedactionDetector())] : [],
+    extraDetectors: [
+      ...(privacy.openRedaction ? [(openRedaction ??= openRedactionDetector())] : []),
+      ...(privacy.nullPii.enabled ? [nullPii(privacy)] : []),
+    ],
   };
   const blocks: string[] = [];
   for (const m of messages) {
