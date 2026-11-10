@@ -13,6 +13,7 @@ import {
   setMailEnabled,
   setMailPassword,
 } from "../mail/accounts";
+import { draftLengths, draftReply, draftTones } from "../mail/draft";
 import {
   getThread,
   listThreads,
@@ -170,6 +171,28 @@ export const mailRouter = {
           key: context.encryptionKey,
         }),
       ),
+    ),
+
+  /** Drafts a reply with the model and files it as a `send_email` proposal for approval. */
+  draftReply: protectedProcedure
+    .input(
+      z.object({
+        threadId: z.string(),
+        tone: z.enum(draftTones).default("neutral"),
+        length: z.enum(draftLengths).default("medium"),
+        instructions: z.string().trim().max(1000).optional(),
+      }),
+    )
+    .handler(({ context, input }) =>
+      guard(async () => {
+        if (!context.ai) throw new TriageUnavailableError();
+        const { threadId, ...options } = input;
+        return draftReply(context.db, context.ai, context.session.user.id, threadId, {
+          ...options,
+          privacy: context.mailPrivacy,
+          key: context.encryptionKey,
+        });
+      }),
     ),
 
   removeAccount: protectedProcedure

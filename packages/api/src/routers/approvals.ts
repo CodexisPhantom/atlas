@@ -6,7 +6,6 @@ import {
   createProposal,
   decide,
   executeProposal,
-  executors,
   listProposals,
   proposalBus,
   ProposalConflictError,
@@ -16,6 +15,7 @@ import {
 } from "../approvals/service";
 import { InvalidTransitionError } from "../approvals/state";
 import { protectedProcedure } from "../index";
+import { createExecutors } from "../mail/send";
 
 const id = z.object({ id: z.string() });
 const payload = z.record(z.string(), z.unknown());
@@ -67,7 +67,7 @@ export const approvalsRouter = {
   approve: protectedProcedure.input(id).handler(({ context, input }) =>
     guard(async () => {
       await decide(context.db, input.id, context.session.user.id, { event: "approve" });
-      return executeProposal(context.db, input.id, executors);
+      return executeProposal(context.db, input.id, createExecutors(context.db, context.encryptionKey));
     }),
   ),
 

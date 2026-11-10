@@ -25,7 +25,7 @@ import { z } from "zod";
 import type { MailPrivacyConfig } from "./privacy-config";
 
 /** Messages sent to the model, newest kept. */
-const MAX_MESSAGES = 8;
+export const MAX_MESSAGES = 8;
 /** Prompt size cap. The oldest messages are dropped first. */
 const PROMPT_CHARS = 12000;
 
@@ -71,10 +71,10 @@ export function parseVerdict(text: string): TriageVerdict {
 const party = (p?: MailParty) =>
   p ? (p.name ? `${p.name} <${p.address ?? ""}>` : (p.address ?? "")) : "unknown";
 
-type Message = typeof mailMessages.$inferSelect;
+export type Message = typeof mailMessages.$inferSelect;
 
 /** Headers only: sender, subject, date and labels. No body, snippet, flags or attachments. */
-function headersPrompt(threadSubject: string | null, messages: Message[]): string {
+export function headersPrompt(threadSubject: string | null, messages: Message[]): string {
   return fit(
     messages.map((m) =>
       wrapEmail(
@@ -106,23 +106,25 @@ function nullPii(privacy: MailPrivacyConfig): Detector {
   return d;
 }
 
+export const maskOptions = (privacy: MailPrivacyConfig) => ({
+  entities: privacy.entities,
+  extraDetectors: [
+    ...(privacy.openRedaction ? [(openRedaction ??= openRedactionDetector())] : []),
+    ...(privacy.nullPii.enabled ? [nullPii(privacy)] : []),
+  ],
+});
+
 /**
  * Masked sender, subject and body excerpt per message. Everything is masked BEFORE the cut,
  * so no real value survives it. The vault is updated in place.
  */
-async function pseudonymizedPrompt(
+export async function pseudonymizedPrompt(
   threadSubject: string | null,
   messages: Message[],
   vault: Vault,
   privacy: MailPrivacyConfig,
 ): Promise<string> {
-  const options = {
-    entities: privacy.entities,
-    extraDetectors: [
-      ...(privacy.openRedaction ? [(openRedaction ??= openRedactionDetector())] : []),
-      ...(privacy.nullPii.enabled ? [nullPii(privacy)] : []),
-    ],
-  };
+  const options = maskOptions(privacy);
   const blocks: string[] = [];
   for (const m of messages) {
     const from = toAddress(m.from[0]);
@@ -158,7 +160,7 @@ function fit(blocks: string[]): string {
   return blocks.slice(start).join("\n");
 }
 
-async function ask(ai: AIProvider, system: string, prompt: string): Promise<string> {
+export async function ask(ai: AIProvider, system: string, prompt: string): Promise<string> {
   const messages: ChatMessage[] = [
     { role: "system", content: system },
     { role: "user", content: prompt },
@@ -177,10 +179,10 @@ export type TriageOptions = {
   key: Uint8Array;
 };
 
-const vaultAad = (threadId: string) => `mail_threads:${threadId}:vault`;
+export const vaultAad = (threadId: string) => `mail_threads:${threadId}:vault`;
 
 /** A vault that cannot be read (key changed, damaged) restarts empty: placeholders are only stable per vault. */
-function openVault(thread: { id: string; vault: string | null }, key: Uint8Array): Vault {
+export function openVault(thread: { id: string; vault: string | null }, key: Uint8Array): Vault {
   if (!thread.vault) return new Vault();
   try {
     return Vault.fromJSON(JSON.parse(decryptSecret(thread.vault, key, vaultAad(thread.id))));

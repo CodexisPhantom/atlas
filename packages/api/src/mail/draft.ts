@@ -1,0 +1,137 @@
+import type { AIProvider } from "@atlas/ai";
+import type { Database } from "@atlas/db";
+import { encryptSecret } from "@atlas/db/secret";
+import { mailMessages, mailThreads } from "@atlas/db/schema/mail";
+import { PRIVACY_RULES, pseudonymize, restore, UNTRUSTED_RULES } from "@atlas/privacy";
+import { asc, eq } from "drizzle-orm";
+
+import { createProposal, type Proposal } from "../approvals/service";
+import { getThread } from "./inbox";
+import type { MailPrivacyConfig } from "./privacy-config";
+import {
+  ask,
+  headersPrompt,
+  maskOptions,
+  MAX_MESSAGES,
+  openVault,
+  pseudonymizedPrompt,
+  vaultAad,
+} from "./triage";
+
+export const draftTones = ["neutral", "friendly", "formal", "direct"] as const;
+export const draftLengths = ["short", "medium", "long"] as const;
+
+export type DraftOptions = {
+  tone: (typeof draftTones)[number];
+  length: (typeof draftLengths)[number];
+  /** Free-form steer from the user, e.g. "decline politely". */
+  instructions?: string;
+  privacy: MailPrivacyConfig;
+  /** App ENCRYPTION_KEY, seals the per-thread vault. */
+  key: Uint8Array;
+};
+
+const lengthGuide = {
+  short: "1 to 2 sentences",
+  medium: "one short paragraph",
+  long: "2 to 3 paragraphs",
+} as const;
+
+const systemFor = ({ tone, length, privacy }: Pick<DraftOptions, "tone" | "length" | "privacy">) =>
+  `You draft a reply to an email thread for the user, who will review it before it is sent.
+Write only the body of the reply as plain text: no subject line, no quoted original, no preamble or explanation.
+Tone: ${tone}. Length: ${lengthGuide[length]}. Write in the language of the last message.
+Do not invent facts, dates, amounts or commitments the thread does not contain; leave them out instead.
+
+${
+  privacy.content === "headers"
+    ? "You only see the headers of each message (sender, subject, date), never the body. Write a short, generic reply and do not pretend to know the content."
+    : PRIVACY_RULES
+}
+
+${UNTRUSTED_RULES}`;
+
+const addresses = (parties: { address?: string }[]) => parties.flatMap((p) => p.address ?? []);
+
+/** "Re: " once, whatever case the subject already has it in. */
+const replySubject = (subject: string) => (/^re:\s/i.test(subject) ? subject : `Re: ${subject}`);
+
+/**
+ * Asks the model for a reply to the thread and files it as a pending `send_email` proposal.
+ * Privacy follows triage: `headers` sends headers only, `pseudonymized` masks bodies and
+ * the user's instructions, then restores the real values locally. A placeholder the vault
+ * does not know is a model invention: nothing is proposed. Mail text is never logged.
+ */
+export async function draftReply(
+  db: Database,
+  ai: AIProvider,
+  userId: string,
+  threadId: string,
+  { tone, length, instructions, privacy, key }: DraftOptions,
+): Promise<Proposal> {
+  const detail = await getThread(db, userId, threadId);
+  const [thread] = await db.select().from(mailThreads).where(eq(mailThreads.id, threadId));
+  const messages = await db
+    .select()
+    .from(mailMessages)
+    .where(eq(mailMessages.threadId, threadId))
+    .orderBy(asc(mailMessages.date), asc(mailMessages.uid));
+  const last = messages.at(-1);
+  if (!thread || !last) throw new Error("Thread has no message to reply to");
+  const recent = messages.slice(-MAX_MESSAGES);
+
+  let prompt: string;
+  let vault;
+  if (privacy.content === "headers") {
+    prompt = headersPrompt(thread.subject, recent);
+    if (instructions) prompt += `\n\nUser instructions: ${instructions}`;
+  } else {
+    vault = openVault(thread, key);
+    prompt = await pseudonymizedPrompt(thread.subject, recent, vault, privacy);
+    if (instructions) {
+      const masked = await pseudonymize({ body: instructions }, vault, {
+        ...maskOptions(privacy),
+        clean: false,
+      });
+      prompt += `\n\nUser instructions: ${masked.text}`;
+    }
+  }
+
+  let text = (await ask(ai, systemFor({ tone, length, privacy }), prompt)).trim();
+  if (vault) {
+    const restored = restore(text, vault);
+    if (!restored.ok) throw new Error("The model used a placeholder it was never given");
+    text = restored.text;
+    await db
+      .update(mailThreads)
+      .set({ vault: encryptSecret(JSON.stringify(vault.toJSON()), key, vaultAad(threadId)) })
+      .where(eq(mailThreads.id, threadId));
+  }
+  if (!text) throw new Error("The model returned an empty reply");
+
+  const sender = last.from[0];
+  // The user's own message last: answer the people it was sent to.
+  const own = sender?.address?.toLowerCase() === detail.accountEmail.toLowerCase();
+  const to = own ? addresses(last.to) : addresses(last.from);
+  if (to.length === 0) throw new Error("The last message has no address to reply to");
+  const subject = replySubject(thread.subject ?? last.subject ?? "");
+
+  return createProposal(db, {
+    userId,
+    actor: "user",
+    actionType: "send_email",
+    summary: `Reply to ${own ? to[0] : (sender?.name ?? sender?.address)}: ${subject}`.slice(0, 500),
+    idempotencyKey: `send_email:${threadId}:${crypto.randomUUID()}`,
+    payload: {
+      accountId: detail.accountId,
+      threadId,
+      from: detail.accountEmail,
+      to,
+      cc: [],
+      subject,
+      text,
+      ...(last.messageId ? { inReplyTo: last.messageId } : {}),
+      references: [last.inReplyTo, last.messageId].flatMap((id) => id ?? []),
+    },
+  });
+}

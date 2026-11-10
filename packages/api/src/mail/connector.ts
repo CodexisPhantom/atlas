@@ -80,6 +80,8 @@ export type OutgoingMail = {
   html?: string;
   inReplyTo?: string;
   references?: string[];
+  /** Fixed Message-ID, so a retried send is the same message to receivers. */
+  messageId?: string;
 };
 
 export type SentMail = { messageId: string; accepted: string[]; rejected: string[] };

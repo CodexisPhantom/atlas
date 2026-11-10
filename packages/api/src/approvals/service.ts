@@ -189,7 +189,7 @@ export async function decide(
       ? auditDiff(
           { summary: current.summary, payload: current.payload },
           { summary: updated.summary, payload: updated.payload },
-          { redactPaths: [...(auditRedactPreset.paths ?? [])] },
+          { redactPaths: [...(auditRedactPreset.paths ?? []), "payload.text", "payload.html"] },
         )
       : undefined;
   return changed(updated, action, by, changes);
@@ -242,6 +242,3 @@ export async function executeProposal(
   proposalBus.publish("changed", done!);
   return done!;
 }
-
-/** Action executors by action type. Empty until connectors land (send_email in #12). */
-export const executors: Record<string, Executor> = {};
