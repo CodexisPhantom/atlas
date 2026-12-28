@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { ProposalType } from "../capabilities/types";
 import { listMailAccounts, MailAccountNotFoundError, withMailAccount } from "./accounts";
 import type { MailConnectionConfig, MailConnector } from "./connector";
+import { hasUnresolvedPlaceholder } from "./instructions";
 
 /** The payload can be edited by the user, so it is checked again at send time. */
 export const sendEmailSchema = z.object({
@@ -28,6 +29,9 @@ export async function prepareEmail(
   userId: string,
   payload: Record<string, unknown>,
 ): Promise<{ payload: Record<string, unknown> } | { error: string }> {
+  if (containsPlaceholder(payload)) {
+    return { error: "The email payload contains an unresolved placeholder." };
+  }
   const accounts = (await listMailAccounts(db, userId)).filter((account) => account.enabled);
   if (accounts.length === 0) {
     return { error: "No mail account can send. Ask the user to connect or enable one." };
@@ -48,6 +52,15 @@ export async function prepareEmail(
     return { error: `Invalid email payload: ${issues.join("; ")}` };
   }
   return { payload: completed };
+}
+
+function containsPlaceholder(value: unknown): boolean {
+  if (typeof value === "string") return hasUnresolvedPlaceholder(value);
+  if (Array.isArray(value)) return value.some(containsPlaceholder);
+  if (value && typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).some(containsPlaceholder);
+  }
+  return false;
 }
 
 const asText = (value: unknown) => (typeof value === "string" ? value : "");

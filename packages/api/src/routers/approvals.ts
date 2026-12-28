@@ -87,13 +87,16 @@ export const approvalsRouter = {
     ),
 
   /** Approves, then executes when an executor exists for the action type. */
-  approve: protectedProcedure.input(id).handler(({ context, input }) =>
+  approve: protectedProcedure.input(id.extend({ updatedAt: z.coerce.date() })).handler(({ context, input }) =>
     guard(async () => {
       const registry = createCapabilityRegistry({
         db: context.db,
         encryptionKey: context.encryptionKey,
       });
-      await decide(context.db, input.id, context.session.user.id, { event: "approve" });
+      await decide(context.db, input.id, context.session.user.id, {
+        event: "approve",
+        updatedAt: input.updatedAt,
+      });
       const executed = await executeProposal(context.db, input.id, registry.executors());
       return withPreview(registry, executed);
     }),

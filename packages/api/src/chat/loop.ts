@@ -1,5 +1,6 @@
 import type { ChatMessage, StreamEvent, ToolCall, ToolDefinition } from "@atlas/ai";
 
+import { toolError } from "../errors";
 import type { Tool } from "./tools";
 
 export type ToolResult = { call: ToolCall; result: unknown };
@@ -23,7 +24,6 @@ type Restorer = (text: string) => string;
 /** Buffers a partial placeholder at the end of a chunk so restoration works across deltas. */
 function createRestoreStream(restore: Restorer) {
   let pending = "";
-  let lastOpener = -1;
 
   const incomplete = (tail: string) => {
     if (tail.length > 80) return false;
@@ -48,11 +48,12 @@ function createRestoreStream(restore: Restorer) {
   return {
     push(delta: string): string {
       pending += delta;
-      lastOpener = -1;
-      for (const match of pending.matchAll(/[<[{\\&]/g)) lastOpener = match.index!;
-      if (lastOpener >= 0 && incomplete(pending.slice(lastOpener))) {
-        const safe = pending.slice(0, lastOpener);
-        pending = pending.slice(lastOpener);
+      for (const match of pending.matchAll(/[<[{\\&]/g)) {
+        const index = match.index!;
+        const tail = pending.slice(index);
+        if (!incomplete(tail)) continue;
+        const safe = pending.slice(0, index);
+        pending = tail;
         return safe ? restore(safe) : "";
       }
       const out = restore(pending);
@@ -151,6 +152,6 @@ async function runTool(tools: Tool[], call: ToolCall): Promise<unknown> {
   try {
     return await tool.run(call.arguments, call);
   } catch (error) {
-    return { error: (error as Error).message };
+    return toolError(`tool ${call.name}`, error);
   }
 }

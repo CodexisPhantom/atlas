@@ -5,7 +5,7 @@ export { discoverNames, parseName, personFromAddress, PersonRegistry } from "./n
 export { Vault, type VaultData } from "./vault";
 export { pseudonymize, pseudonymizeAddress, DEFAULT_ENTITIES } from "./pseudonymize";
 export type { EmailInput, PseudonymizeOptions, PseudonymizeResult } from "./pseudonymize";
-export { restore, type RestoreResult } from "./restore";
+export { PLACEHOLDER, restore, type RestoreResult } from "./restore";
 export { PRIVACY_RULES, UNTRUSTED_RULES, wrapEmail } from "./prompt";
 export { openRedactionDetector, OPENREDACTION_TYPES } from "./openredaction";
 export { nullPiiDetector, nullPiiType, type NullPiiLike, type NullPiiDetectorOptions } from "./nullpii";

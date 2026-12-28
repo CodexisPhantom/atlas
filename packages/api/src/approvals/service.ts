@@ -2,10 +2,11 @@ import type { Database } from "@atlas/db";
 import { proposals } from "@atlas/db/schema/proposals";
 import { EventPublisher } from "@orpc/server";
 import { atlasAudit, type AuditActor } from "@atlas/auth/audit";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { audit, auditDiff, auditRedactPreset, type AuditInput } from "evlog";
 
 import type { CapabilityRegistry } from "../capabilities/registry";
+import { SafeToolError } from "../errors";
 import { InvalidTransitionError, transition } from "./state";
 
 export type Proposal = typeof proposals.$inferSelect;
@@ -20,21 +21,21 @@ export type Executor = {
 /** In-process change bus. Every surface subscribed over SSE sees the same queue. */
 export const proposalBus = new EventPublisher<{ changed: Proposal }>();
 
-export class ProposalNotFoundError extends Error {
+export class ProposalNotFoundError extends SafeToolError {
   constructor() {
     super("Proposal not found");
   }
 }
 
 /** The row changed between read and write (another surface acted first). */
-export class ProposalConflictError extends Error {
+export class ProposalConflictError extends SafeToolError {
   constructor() {
     super("Proposal changed concurrently, reload and retry");
   }
 }
 
 /** The AI asked for a decision only the user may take. */
-export class ProposalForbiddenError extends Error {
+export class ProposalForbiddenError extends SafeToolError {
   constructor() {
     super("Only the user can approve or reject a proposal");
   }
@@ -86,7 +87,7 @@ export type NewProposal = {
   idempotencyKey: string;
 };
 
-export class UnknownProposalTypeError extends Error {
+export class UnknownProposalTypeError extends SafeToolError {
   constructor(readonly actionType: string) {
     super(`Unknown proposal type "${actionType}"`);
   }
@@ -152,7 +153,8 @@ export async function getProposal(db: Database, id: string, userId: string, by: 
 }
 
 type Decision =
-  | { event: "approve" | "reject" }
+  | { event: "approve"; updatedAt?: Date }
+  | { event: "reject" }
   | { event: "edit"; summary?: string; payload?: Record<string, unknown> };
 
 const auditAction = {
@@ -179,6 +181,15 @@ export async function decide(
     throw error;
   }
   const current = await getProposal(db, id, userId, by);
+  if (
+    decision.event === "approve" &&
+    decision.updatedAt &&
+    current.updatedAt.getTime() !== decision.updatedAt.getTime()
+  ) {
+    const error = new ProposalConflictError();
+    auditProposal(action, current, by, { outcome: "failure", reason: error.message });
+    throw error;
+  }
   let status: Proposal["status"];
   try {
     status = transition(current.status, decision.event);
@@ -188,6 +199,7 @@ export async function decide(
     }
     throw error;
   }
+  const stamp = new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1));
   const [updated] = await db
     .update(proposals)
     .set(
@@ -196,10 +208,19 @@ export async function decide(
             status,
             payload: decision.payload ?? current.payload,
             summary: decision.summary ?? current.summary,
+            updatedAt: stamp,
           }
-        : { status },
+        : { status, updatedAt: stamp },
     )
-    .where(and(eq(proposals.id, id), eq(proposals.status, current.status)))
+    .where(
+      and(
+        eq(proposals.id, id),
+        eq(proposals.status, current.status),
+        decision.event === "approve" && decision.updatedAt
+          ? sql`date_trunc('milliseconds', ${proposals.updatedAt}) = ${new Date(current.updatedAt.getTime())}`
+          : undefined,
+      ),
+    )
     .returning();
   if (!updated) {
     const error = new ProposalConflictError();

@@ -30,7 +30,7 @@
 		'Which approvals are waiting?'
 	];
 
-	const proposalTools = new Set(['create_proposal', 'edit_proposal']);
+	const proposalTools = new Set(['create_proposal', 'edit_proposal', 'draft_mail_reply']);
 	const timeZone = resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 	let sessionId = $state<string | null>(page.url.searchParams.get('session'));

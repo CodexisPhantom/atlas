@@ -12,6 +12,7 @@ import {
   UnknownProposalTypeError,
 } from "../approvals/service";
 import { prepareEmail } from "../mail/proposal";
+import { hasUnresolvedPlaceholder } from "../mail/instructions";
 
 export type { Tool } from "../capabilities/types";
 
@@ -98,6 +99,9 @@ export function createChatTools({
         if (!actionType || !summary) return { error: "actionType and summary must be strings" };
         let payload = asObject(args.payload) ?? {};
         if (actionType === "send_email") {
+          if (hasUnresolvedPlaceholder(summary)) {
+            return { error: "The summary contains an unresolved placeholder." };
+          }
           const email = await prepareEmail(db, userId, payload);
           if ("error" in email) return email;
           payload = email.payload;
@@ -191,17 +195,20 @@ export function createChatTools({
         const summary = asString(args.summary);
         let payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
-        if (payload) {
-          const existing = await getProposal(db, id, userId, "chat");
-          if (existing.actionType === "send_email") {
+        const existing = await getProposal(db, id, userId, "chat");
+        if (existing.actionType === "send_email") {
+          if (summary && hasUnresolvedPlaceholder(summary)) {
+            return { error: "The summary contains an unresolved placeholder." };
+          }
+          if (payload) {
             const email = await prepareEmail(db, userId, payload);
             if ("error" in email) return email;
             payload = email.payload;
-          } else {
-            const prepared = await preparePayload(existing.actionType, payload);
-            if ("error" in prepared) return prepared;
-            payload = prepared.payload;
           }
+        } else if (payload) {
+          const prepared = await preparePayload(existing.actionType, payload);
+          if ("error" in prepared) return prepared;
+          payload = prepared.payload;
         }
         return await view(
           registry,
