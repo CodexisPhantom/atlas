@@ -19,6 +19,7 @@
 	const labels: Record<string, string> = {
 		dashboard: 'Dashboard',
 		inbox: 'Inbox',
+		contacts: 'Contacts',
 		chat: 'Chat',
 		approvals: 'Approvals',
 		connectors: 'Connectors'
@@ -26,6 +27,7 @@
 
 	const segments = $derived(page.url.pathname.split('/').filter(Boolean));
 	const sectionLabel = $derived(labels[segments[0]] ?? segments[0] ?? 'Dashboard');
+	const nestedLabel = $derived(segments[0] === 'contacts' ? 'Contact' : 'Thread');
 </script>
 
 <svelte:head><title>Atlas</title></svelte:head>
@@ -52,7 +54,7 @@
 						</Breadcrumb.Item>
 						{#if segments.length > 1}
 							<Breadcrumb.Separator />
-							<Breadcrumb.Item><Breadcrumb.Page>Thread</Breadcrumb.Page></Breadcrumb.Item>
+							<Breadcrumb.Item><Breadcrumb.Page>{nestedLabel}</Breadcrumb.Page></Breadcrumb.Item>
 						{/if}
 					</Breadcrumb.List>
 				</Breadcrumb.Root>
