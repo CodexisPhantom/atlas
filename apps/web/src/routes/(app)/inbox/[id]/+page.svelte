@@ -16,6 +16,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as ButtonGroup from '#lib/components/ui/button-group/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
@@ -266,7 +267,7 @@
 		<header class="space-y-3">
 			<div class="flex flex-wrap items-start justify-between gap-3">
 				<div class="min-w-0 space-y-1">
-					<h1 class="font-heading text-2xl font-medium break-words">{thread.subject || '(no subject)'}</h1>
+					<h1 class="font-heading text-2xl font-medium wrap-break-word">{thread.subject || '(no subject)'}</h1>
 					<p class="text-sm text-muted-foreground">{thread.accountEmail}</p>
 				</div>
 				<Button variant="outline" size="sm" disabled={busy} onclick={retriage}>
@@ -287,39 +288,6 @@
 				</Alert.Root>
 			{/if}
 		</header>
-
-		<Card.Root>
-			<Card.Header>
-				<Card.Title class="flex items-center gap-2">
-					<NotePencilIcon class="size-4 text-muted-foreground" />
-					Notes
-					{#if thread.notes.length}
-						<Badge variant="secondary">{thread.notes.length}</Badge>
-					{/if}
-				</Card.Title>
-				<Card.Description>Notes linked to this thread.</Card.Description>
-			</Card.Header>
-			<Card.Content>
-				{#if thread.notes.length}
-					<div class="flex flex-col gap-3">
-						{#each thread.notes as note, index (note.id)}
-							{#if index > 0}<Separator />{/if}
-							<div class="flex flex-col gap-1">
-								<p class="text-sm break-words whitespace-pre-wrap">{note.content}</p>
-								<time class="text-xs text-muted-foreground" datetime={iso(note.createdAt)}>
-									{when(note.createdAt)}
-								</time>
-							</div>
-						{/each}
-					</div>
-				{:else}
-					<p class="text-sm text-muted-foreground">
-						No notes on this thread yet. Ask Atlas in
-						<a href="/chat" class="underline hover:text-foreground">chat</a> to take one.
-					</p>
-				{/if}
-			</Card.Content>
-		</Card.Root>
 
 		<div class="space-y-3">
 			{#each thread.messages as message (message.id)}
@@ -351,7 +319,7 @@
 						{#if message.bodyText === null}
 							<p class="text-sm text-muted-foreground">Body not synced yet.</p>
 						{:else if message.bodyText}
-							<p class="text-sm break-words whitespace-pre-wrap">{message.bodyText}</p>
+							<p class="text-sm wrap-break-word whitespace-pre-wrap">{message.bodyText}</p>
 						{/if}
 						{#if message.attachments.length}
 							<ul class="space-y-1">
@@ -370,6 +338,44 @@
 				</Card.Root>
 			{/each}
 		</div>
+
+		<Card.Root>
+			<Card.Header>
+				<Card.Title class="flex items-center gap-2">
+					<NotePencilIcon class="size-4 text-muted-foreground" />
+					Notes
+					{#if thread.notes.length}
+						<Badge variant="secondary">{thread.notes.length}</Badge>
+					{/if}
+				</Card.Title>
+			</Card.Header>
+			<Card.Content>
+				{#if thread.notes.length}
+					<div class="flex flex-col gap-3">
+						{#each thread.notes as note, index (note.id)}
+							{#if index > 0}<Separator />{/if}
+							<div class="flex flex-col gap-1">
+								<p class="text-sm wrap-break-word whitespace-pre-wrap">{note.content}</p>
+								<time class="text-xs text-muted-foreground" datetime={iso(note.createdAt)}>
+									{when(note.createdAt)}
+								</time>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<Empty.Root>
+						<Empty.Header>
+							<Empty.Media variant="icon"><NotePencilIcon /></Empty.Media>
+							<Empty.Title>No notes on this thread</Empty.Title>
+							<Empty.Description>
+								Ask Atlas in <a href="/chat" class="underline hover:text-foreground">chat</a> to
+								take one.
+							</Empty.Description>
+						</Empty.Header>
+					</Empty.Root>
+				{/if}
+			</Card.Content>
+		</Card.Root>
 
 		<Card.Root>
 			<Card.Header>

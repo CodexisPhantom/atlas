@@ -4,7 +4,7 @@
 	import UserFocusIcon from 'phosphor-svelte/lib/UserFocus';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import XIcon from 'phosphor-svelte/lib/X';
-	import { untrack } from 'svelte';
+	import { onMount } from 'svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -19,21 +19,26 @@
 	type Contact = Awaited<ReturnType<typeof client.contacts.list>>['items'][number];
 
 	let query = $state('');
-	let items = $state<Contact[]>([]);
+	let items = $state.raw<Contact[]>([]);
 	let total = $state(0);
 	let nextCursor = $state<number | null>(null);
 	let loaded = $state(false);
+	let appliedQuery = $state('');
 	let busy = $state<string | null>(null);
 	let error = $state<string | null>(null);
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let token = 0;
 
-	const searching = $derived(query.trim() !== '');
+	const trimmedQuery = $derived(query.trim());
+	const searching = $derived(trimmedQuery !== '');
 	const initials = (name: string) =>
 		name.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 2).toUpperCase() || '?';
 	const when = (date: Date | string | null) =>
 		date ? new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'No date';
 	const iso = (date: Date | string | null) => (date ? new Date(date).toISOString() : undefined);
 	const primaryEmail = (contact: Contact) => contact.emails[0] ?? null;
+	const matchLabel = (match: Contact['possibleMatches'][number]) =>
+		match.email ? `${match.displayName} (${match.email})` : match.displayName;
 
 	async function fetchList(q: string, cursor: number | undefined, append: boolean, current: number) {
 		if (current !== token) return;
@@ -43,38 +48,68 @@
 			const page = await client.contacts.list({ query: q || undefined, cursor });
 			if (current !== token) return;
 			if (append) items = [...items, ...page.items];
-			else items = page.items;
+			else {
+				items = page.items;
+				appliedQuery = q;
+				loaded = true;
+			}
 			total = page.total;
 			nextCursor = page.nextCursor;
-			loaded = true;
 		} catch (err) {
 			if (current !== token) return;
+			if (!append) {
+				items = [];
+				total = 0;
+				nextCursor = null;
+				loaded = false;
+				appliedQuery = q;
+			}
 			error = (err as Error).message;
 		} finally {
 			if (current === token) busy = null;
 		}
 	}
 
-	$effect(() => {
-		const q = query.trim();
+	function scheduleSearch(delay = query.trim() ? 300 : 0) {
+		clearTimeout(timer);
 		token += 1;
 		const current = token;
-		const timer = setTimeout(
-			() => untrack(() => fetchList(q, undefined, false, current)),
-			q ? 300 : 0
-		);
-		return () => clearTimeout(timer);
-	});
+		const q = query.trim();
+		error = null;
+		items = [];
+		total = 0;
+		nextCursor = null;
+		loaded = false;
+		appliedQuery = q;
+		busy = q ? 'search' : 'list';
+		timer = setTimeout(() => void fetchList(q, undefined, false, current), delay);
+	}
+
+	function onSearchInput(event: Event) {
+		query = (event.currentTarget as HTMLInputElement).value;
+		scheduleSearch(query.trim() ? 300 : 0);
+	}
+
+	function clearSearch() {
+		query = '';
+		scheduleSearch(0);
+	}
 
 	function loadMore() {
 		if (nextCursor === null) return;
-		void fetchList(query.trim(), nextCursor, true, token);
+		clearTimeout(timer);
+		token += 1;
+		void fetchList(trimmedQuery, nextCursor, true, token);
 	}
 
 	function retry() {
-		token += 1;
-		void fetchList(query.trim(), undefined, false, token);
+		scheduleSearch(0);
 	}
+
+	onMount(() => {
+		scheduleSearch(0);
+		return () => clearTimeout(timer);
+	});
 </script>
 
 {#snippet listSkeleton(count: number)}
@@ -96,9 +131,17 @@
 	<header class="flex flex-col gap-1">
 		<h1 class="font-heading text-2xl font-medium">Contacts</h1>
 		<p class="text-sm text-muted-foreground">
-			{searching
-				? `${total} ${total === 1 ? 'contact matches' : 'contacts match'} your search.`
-				: 'One entry per person, built from your address books and mail history.'}
+			{#if trimmedQuery}
+				{#if error}
+					Couldn't search contacts.
+				{:else if loaded && appliedQuery === trimmedQuery}
+					{total} {total === 1 ? 'contact matches' : 'contacts match'} your search.
+				{:else}
+					Searching contacts…
+				{/if}
+			{:else}
+				One entry per person, built from your address books and mail history.
+			{/if}
 		</p>
 	</header>
 
@@ -123,7 +166,8 @@
 			type="search"
 			placeholder="Search contacts"
 			aria-label="Search contacts"
-			bind:value={query}
+			value={query}
+			oninput={onSearchInput}
 		/>
 		{#if searching}
 			<InputGroup.Addon align="inline-end">
@@ -131,7 +175,7 @@
 					size="icon-xs"
 					aria-label="Clear search"
 					title="Clear search"
-					onclick={() => (query = '')}
+					onclick={clearSearch}
 				>
 					<XIcon />
 				</InputGroup.Button>
@@ -147,11 +191,11 @@
 				<Empty.Media variant="icon"><MagnifyingGlassIcon /></Empty.Media>
 				<Empty.Title>No contacts match</Empty.Title>
 				<Empty.Description>
-					Nothing matches "{query.trim()}". Try a name, an organization or an email address.
+					Nothing matches "{appliedQuery}". Try a name, an organization or an email address.
 				</Empty.Description>
 			</Empty.Header>
 			<Empty.Content>
-				<Button variant="outline" onclick={() => (query = '')}>Clear search</Button>
+				<Button variant="outline" onclick={clearSearch}>Clear search</Button>
 			</Empty.Content>
 		</Empty.Root>
 	{:else if loaded && items.length === 0}
@@ -216,8 +260,10 @@
 									<UserFocusIcon class="mt-0.5 size-3.5 shrink-0" />
 									<span>
 										Possible match with {contact.possibleMatches
-											.map((match) => match.displayName)
-											.join(', ')}. Kept separate.
+											.map(matchLabel)
+											.join(', ')}{#if contact.possibleMatchCount > contact.possibleMatches.length}
+											and {contact.possibleMatchCount - contact.possibleMatches.length} more{/if}. Kept
+										separate.
 									</span>
 								</p>
 							{/if}
@@ -230,7 +276,7 @@
 
 	{#if nextCursor !== null}
 		<Button variant="outline" class="w-full sm:w-auto" disabled={busy !== null} onclick={loadMore}>
-			{#if busy === 'more'}<Spinner />{/if}
+			{#if busy === 'more'}<Spinner data-icon="inline-start" />{/if}
 			Load more
 		</Button>
 	{/if}

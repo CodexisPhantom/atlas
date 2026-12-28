@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import ArrowLeftIcon from 'phosphor-svelte/lib/ArrowLeft';
 	import CalendarBlankIcon from 'phosphor-svelte/lib/CalendarBlank';
+	import NotePencilIcon from 'phosphor-svelte/lib/NotePencil';
 	import TrayIcon from 'phosphor-svelte/lib/Tray';
 	import UserFocusIcon from 'phosphor-svelte/lib/UserFocus';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
@@ -20,9 +21,10 @@
 	type Thread = Detail['threads'][number];
 	type Event = Detail['events'][number];
 
-	let detail = $state<Detail | null>(null);
+	let detail = $state.raw<Detail | null>(null);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
+	let requestId = 0;
 
 	const initials = (name: string) =>
 		name.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 2).toUpperCase() || '?';
@@ -32,6 +34,8 @@
 	const sender = (thread: Thread) =>
 		thread.participants[0]?.name || thread.participants[0]?.address || '(unknown)';
 	const phoneHref = (value: string) => `tel:${value.replace(/[^\d+]/g, '')}`;
+	const phoneKey = (phone: Detail['phones'][number]) => `${phone.type ?? ''}\u0000${phone.value}`;
+	const eventStatus = (event: Event) => event.status?.toUpperCase() ?? null;
 	const isUpcoming = (event: Event) => new Date(event.end).getTime() >= Date.now();
 	const upcoming = $derived(detail ? detail.events.filter(isUpcoming) : []);
 	const past = $derived(detail ? detail.events.filter((event) => !isUpcoming(event)).toReversed() : []);
@@ -63,23 +67,28 @@
 	});
 
 	async function load(id: string) {
+		const request = ++requestId;
 		loading = true;
 		error = null;
+		if (detail?.id !== id) detail = null;
 		try {
 			const result = await client.contacts.get({ id });
-			if (page.params.id !== id) return;
+			if (request !== requestId) return;
 			detail = result;
 		} catch (err) {
-			if (page.params.id !== id) return;
+			if (request !== requestId) return;
+			detail = null;
 			error = (err as Error).message;
 		} finally {
-			if (page.params.id === id) loading = false;
+			if (request === requestId) loading = false;
 		}
 	}
 </script>
 
 <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 md:p-6">
-	<Button variant="ghost" size="sm" href="/contacts" class="-ml-2"><ArrowLeftIcon />Back to contacts</Button>
+	<Button variant="ghost" size="sm" href="/contacts" class="-ml-2 self-start">
+		<ArrowLeftIcon data-icon="inline-start" />Back to contacts
+	</Button>
 
 	{#if error}
 		<Alert.Root variant="destructive">
@@ -117,7 +126,7 @@
 					<Avatar.Fallback>{initials(detail.displayName)}</Avatar.Fallback>
 				</Avatar.Root>
 				<div class="flex min-w-0 flex-col gap-1">
-					<h1 class="font-heading text-2xl font-medium break-words">{detail.displayName}</h1>
+					<h1 class="font-heading text-2xl font-medium wrap-break-word">{detail.displayName}</h1>
 					{#if detail.organization}
 						<p class="text-sm text-muted-foreground">{detail.organization}</p>
 					{/if}
@@ -133,7 +142,7 @@
 			</div>
 			<div class="flex shrink-0 flex-col gap-1 text-sm sm:items-end">
 				<span class="text-xs text-muted-foreground">Last interaction</span>
-				<span>{detail.lastInteractionAt ? when(detail.lastInteractionAt) : 'No mail yet'}</span>
+				<span>{detail.lastInteractionAt ? when(detail.lastInteractionAt) : 'No interaction yet'}</span>
 			</div>
 		</header>
 
@@ -164,6 +173,12 @@
 							</li>
 						{/each}
 					</ul>
+					{#if detail.possibleMatchCount > detail.possibleMatches.length}
+						<p class="mt-2 text-xs text-muted-foreground">
+							and {detail.possibleMatchCount - detail.possibleMatches.length} more with the same
+							name.
+						</p>
+					{/if}
 				</Card.Content>
 			</Card.Root>
 		{/if}
@@ -188,7 +203,7 @@
 						{#if detail.phones.length}
 							<dt class="text-xs text-muted-foreground">Phone</dt>
 							<dd class="flex flex-col gap-1 text-sm">
-								{#each detail.phones as phone (phone.value)}
+								{#each detail.phones as phone (phoneKey(phone))}
 									<span class="flex flex-wrap items-baseline gap-x-2">
 										<a href={phoneHref(phone.value)} class="w-fit underline-offset-4 hover:underline">
 											{phone.value}
@@ -205,8 +220,8 @@
 							<dd class="text-sm">{detail.organization}</dd>
 						{/if}
 						{#if detail.notes}
-							<dt class="text-xs text-muted-foreground">Notes</dt>
-							<dd class="text-sm break-words whitespace-pre-wrap">{detail.notes}</dd>
+							<dt class="text-xs text-muted-foreground">Address book note</dt>
+							<dd class="text-sm wrap-break-word whitespace-pre-wrap">{detail.notes}</dd>
 						{/if}
 					</dl>
 				{:else}
@@ -217,9 +232,47 @@
 
 		<section class="flex flex-col gap-3">
 			<div class="flex items-baseline justify-between gap-3">
+				<h2 class="font-heading text-lg font-medium">Linked notes</h2>
+				{#if detail.linkedNotes.length}
+					<span class="text-xs text-muted-foreground">{detail.linkedNotes.length}</span>
+				{/if}
+			</div>
+			{#if detail.linkedNotes.length}
+				<ul class="flex flex-col gap-2">
+					{#each detail.linkedNotes as note (note.id)}
+						<li class="rounded-lg border p-3">
+							<p class="text-sm wrap-break-word whitespace-pre-wrap">{note.content}</p>
+							<time class="text-xs text-muted-foreground" datetime={iso(note.createdAt)}>
+								{when(note.createdAt)}
+							</time>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<Empty.Root class="border">
+					<Empty.Header>
+						<Empty.Media variant="icon"><NotePencilIcon /></Empty.Media>
+						<Empty.Title>No linked notes</Empty.Title>
+						<Empty.Description>
+							{#if detail.cardIds.length === 0}
+								Notes link to address book contacts. Notes on this contact's messages appear
+								on those mail threads.
+							{:else}
+								Ask Atlas in chat to take a note or link one to this contact.
+							{/if}
+						</Empty.Description>
+					</Empty.Header>
+				</Empty.Root>
+			{/if}
+		</section>
+
+		<section class="flex flex-col gap-3">
+			<div class="flex items-baseline justify-between gap-3">
 				<h2 class="font-heading text-lg font-medium">Mail threads</h2>
 				{#if detail.threads.length}
-					<span class="text-xs text-muted-foreground">{detail.threads.length}</span>
+					<span class="text-xs text-muted-foreground">
+						{detail.threads.length}{detail.hasMoreThreads ? '+' : ''}
+					</span>
 				{/if}
 			</div>
 			{#if detail.threads.length === 0}
@@ -282,6 +335,11 @@
 						</Item.Root>
 					{/each}
 				</Item.Group>
+				{#if detail.hasMoreThreads}
+					<p class="text-xs text-muted-foreground">
+						Showing the {detail.threads.length} most recent threads.
+					</p>
+				{/if}
 			{/if}
 		</section>
 
@@ -321,6 +379,11 @@
 									<span>{event.calendarName}</span>
 									{#if !isUpcoming(event)}
 										<Badge variant="outline">Past</Badge>
+									{/if}
+									{#if eventStatus(event) === 'CANCELLED'}
+										<Badge variant="destructive">Cancelled</Badge>
+									{:else if eventStatus(event) === 'TENTATIVE'}
+										<Badge variant="outline">Tentative</Badge>
 									{/if}
 								</Item.Description>
 							</Item.Content>
