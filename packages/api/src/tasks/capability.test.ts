@@ -1,6 +1,9 @@
 import type { Database } from "@atlas/db";
+import { tasks } from "@atlas/db/schema/tasks";
 import { call } from "@orpc/server";
 import { beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { mockAudit } from "evlog";
 
 import { decide, executeProposal } from "../approvals/service";
 import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
@@ -132,6 +135,110 @@ describe("task capability", () => {
     });
   });
 
+  test("combines a sentence with explicit fields and keeps explicit titles intact", async () => {
+    const combined = await run("create_task", {
+      sentence: "call Paul Friday",
+      priority: "high",
+      due: "tomorrow",
+    });
+    expect(combined.payload).toEqual({
+      title: "Call Paul",
+      priority: "high",
+      dueDate: "2026-12-29",
+    });
+    const explicitTitle = await run("create_task", {
+      title: "Watch Friday movie",
+      priority: "low",
+      due: "tomorrow",
+    });
+    expect(explicitTitle.payload).toEqual({
+      title: "Watch Friday movie",
+      priority: "low",
+      dueDate: "2026-12-29",
+    });
+    const emptyDue = await run("create_task", { sentence: "call Paul tomorrow", due: "" });
+    expect(emptyDue.payload).toEqual({
+      title: "Call Paul",
+      priority: "medium",
+      dueDate: "2026-12-29",
+    });
+    const blankDue = await run("create_task", { title: "Call Paul", due: "   " });
+    expect(blankDue.payload).toEqual({
+      title: "Call Paul",
+      priority: "medium",
+      dueDate: null,
+    });
+  });
+
+  test("resolves relative dates in the chat client's time zone", async () => {
+    const localRegistry = createCapabilityRegistry({
+      db,
+      encryptionKey: key,
+      now: () => new Date("2026-12-28T23:30:00Z"),
+    });
+    const localTools = Object.fromEntries(
+      createChatTools({
+        db,
+        userId,
+        sessionId: "tz",
+        registry: localRegistry,
+        timeZone: "Europe/Zurich",
+      }).map((tool) => [tool.definition.name, tool]),
+    ) as Record<string, Tool>;
+    const proposal = (await localTools.create_task!.run(
+      { sentence: "remind me to call Paul today" },
+      { id: "tz-1", name: "create_task", arguments: {} },
+    )) as { payload: { dueDate: string } };
+    expect(proposal.payload.dueDate).toBe("2026-12-29");
+  });
+
+  test("reads the clock once per create_task call", async () => {
+    let clockCalls = 0;
+    const localRegistry = createCapabilityRegistry({
+      db,
+      encryptionKey: key,
+      now: () => {
+        clockCalls++;
+        return new Date("2026-12-28T10:00:00Z");
+      },
+    });
+    const localTools = Object.fromEntries(
+      createChatTools({ db, userId, sessionId: "clock", registry: localRegistry }).map((tool) => [
+        tool.definition.name,
+        tool,
+      ]),
+    ) as Record<string, Tool>;
+    const proposal = (await localTools.create_task!.run(
+      { sentence: "call Paul Friday", due: "tomorrow" },
+      { id: "clock-1", name: "create_task", arguments: {} },
+    )) as { payload: { dueDate: string } };
+    expect(clockCalls).toBe(1);
+    expect(proposal.payload.dueDate).toBe("2026-12-29");
+  });
+
+  test("rejects long titles, undocumented aliases and invalid input without proposing", async () => {
+    const before = (await run("list_proposals", {})).proposals.length;
+    const long = await run("create_task", { title: "x".repeat(501) });
+    expect(long.error).toContain("Invalid task");
+    expect((await run("create_task", { text: "Call Paul" })).error).toContain(
+      "Provide a sentence or a title",
+    );
+    expect((await run("list_proposals", {})).proposals).toHaveLength(before);
+
+    const created = await run("create_task", { title: "Alias check" });
+    const executed = await approve(created.id);
+    const taskId = (executed.result as { id: string }).id;
+    expect((await run("prioritize_task", { id: taskId, priority: "high" })).error).toEqual(
+      "Provide taskId, or the task title.",
+    );
+    expect((await run("set_task_due_date", { taskId, dueDate: "2026-12-30" })).error).toBe(
+      "Provide due.",
+    );
+    expect((await run("complete_task", { id: taskId })).error).toEqual(
+      "Provide taskId, or the task title.",
+    );
+  });
+
   test("reports unreadable due dates and invalid priorities without proposing", async () => {
     const before = (await run("list_proposals", {})).proposals.length;
     expect((await run("create_task", { title: "Call", due: "someday" })).error).toContain(
@@ -249,14 +356,95 @@ describe("task capability", () => {
     const otherRegistry = createCapabilityRegistry({ db, encryptionKey: key, now });
     const other = createTasksCapability({ db, registry: otherRegistry, now });
     const otherTools = Object.fromEntries(
-      other
-        .tools!({ db, userId: "u2", sessionId: "s2", registry: otherRegistry })!
-        .map((tool) => [tool.definition.name, tool]),
+      other.tools!({ db, userId: "u2", sessionId: "s2", registry: otherRegistry })!.map((tool) => [
+        tool.definition.name,
+        tool,
+      ]),
     );
-    const result = await otherTools.complete_task!.run(
-      { taskId },
-      { id: "foreign-1", name: "complete_task", arguments: { taskId } },
+    const captured = mockAudit();
+    try {
+      const result = await otherTools.complete_task!.run(
+        { taskId },
+        { id: "foreign-1", name: "complete_task", arguments: { taskId } },
+      );
+      expect(result).toEqual({ error: expect.stringContaining("not found") });
+      captured.assertAudit({
+        action: "atlas.AUTH_DENIED",
+        outcome: "denied",
+        actor: { type: "agent", id: "chat" },
+        target: { id: taskId, kind: "task" },
+      });
+    } finally {
+      captured.restore();
+    }
+  });
+
+  test("PROPOSAL_EXECUTED audits task metadata without the title", async () => {
+    const captured = mockAudit();
+    try {
+      const proposal = await run("create_task", { title: "Call the secret clinic" });
+      const executed = await approve(proposal.id);
+      const result = executed.result as { id: string };
+      const event = captured.assertAudit({
+        action: "atlas.PROPOSAL_EXECUTED",
+        outcome: "success",
+      });
+      const audited = event.changes as { after?: { result?: Record<string, unknown> } };
+      expect(audited.after?.result).toEqual({
+        id: result.id,
+        priority: "medium",
+        dueDate: null,
+        status: "open",
+        source: "chat",
+      });
+      expect(JSON.stringify(event)).not.toContain("secret clinic");
+    } finally {
+      captured.restore();
+    }
+  });
+
+  test("stale proposals do not overwrite completion or mutate a completed task", async () => {
+    const created = await run("create_task", {
+      title: "Stale task",
+      priority: "medium",
+      due: "2026-12-30",
+    });
+    const executed = await approve(created.id);
+    const taskId = (executed.result as { id: string }).id;
+    const staleComplete = await run("complete_task", { taskId });
+    const stalePriority = await run("prioritize_task", { taskId, priority: "high" });
+    const staleDue = await run("set_task_due_date", { taskId, due: "2027-01-05" });
+
+    const completed = await call(
+      tasksRouter.complete,
+      { id: taskId },
+      { context: context(), path: ["tasks", "complete"] },
     );
-    expect(result).toEqual({ error: expect.stringContaining("not found") });
+    expect(completed.completedAt).not.toBeNull();
+    const completedAt = completed.completedAt!.getTime();
+
+    const done = await approve(staleComplete.id);
+    expect(done).toMatchObject({ status: "executed", result: { id: taskId, status: "completed" } });
+    const priority = await approve(stalePriority.id);
+    expect(priority).toMatchObject({ status: "failed" });
+    expect(priority.error).toContain("already completed");
+    const due = await approve(staleDue.id);
+    expect(due).toMatchObject({ status: "failed" });
+    expect(due.error).toContain("already completed");
+
+    const [row] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+    expect(row).toMatchObject({ status: "completed", priority: "medium", dueDate: "2026-12-30" });
+    expect(row!.completedAt!.getTime()).toBe(completedAt);
+  });
+
+  test("approving a proposal for a deleted task fails cleanly", async () => {
+    const created = await run("create_task", { title: "Deleted task" });
+    const executed = await approve(created.id);
+    const taskId = (executed.result as { id: string }).id;
+    const stale = await run("complete_task", { taskId });
+    await db.delete(tasks).where(eq(tasks.id, taskId));
+    const result = await approve(stale.id);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(result.error).toContain("Task not found");
   });
 });

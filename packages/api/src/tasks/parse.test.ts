@@ -43,6 +43,74 @@ describe("parseTaskSentence", () => {
       dueDate: "2027-01-15",
     });
   });
+
+  test("collapses spaces and removes prepositions around a removed date", () => {
+    expect(parseTaskSentence("call Paul Friday to review the contract", now)).toEqual({
+      title: "Call Paul to review the contract",
+      priority: "medium",
+      dueDate: "2027-01-01",
+    });
+    expect(parseTaskSentence("call Paul by Friday to discuss the budget", now)).toEqual({
+      title: "Call Paul to discuss the budget",
+      priority: "medium",
+      dueDate: "2027-01-01",
+    });
+    expect(parseTaskSentence("send urgent report Friday", now)).toEqual({
+      title: "Send report",
+      priority: "high",
+      dueDate: "2027-01-01",
+    });
+    expect(parseTaskSentence("call Paul with high priority", now)).toEqual({
+      title: "Call Paul",
+      priority: "high",
+      dueDate: null,
+    });
+    expect(parseTaskSentence("watch Friday movie", now)).toEqual({
+      title: "Watch movie",
+      priority: "medium",
+      dueDate: "2027-01-01",
+    });
+  });
+
+  test("ignores ordinary words that look like weekdays or months", () => {
+    expect(parseTaskSentence("review notes we sat on", now)).toEqual({
+      title: "Review notes we sat on",
+      priority: "medium",
+      dueDate: null,
+    });
+    expect(parseTaskSentence("stay out of the sun tomorrow", now)).toEqual({
+      title: "Stay out of the sun",
+      priority: "medium",
+      dueDate: "2026-12-29",
+    });
+    expect(parseTaskSentence("ask Alice if she may 2 days wait", now)).toEqual({
+      title: "Ask Alice if she may 2 days wait",
+      priority: "medium",
+      dueDate: null,
+    });
+    expect(parseDueDate("review notes we sat on", now)).toBeNull();
+    expect(parseDueDate("ask Alice if she may 2 days wait", now)).toBeNull();
+    expect(parseDueDate("stay out of the sun", now)).toBeNull();
+    expect(parseDueDate("call Paul on Fri", now)).toBe("2027-01-01");
+    expect(parseDueDate("call Paul Fri", now)).toBe("2027-01-01");
+    expect(parseDueDate("May 5", now)).toBe("2027-05-05");
+    expect(parseDueDate("on may 5", now)).toBe("2027-05-05");
+  });
+
+  test("resolves relative dates in the provided time zone", () => {
+    const lateZurich = new Date("2026-12-28T23:30:00Z");
+    expect(parseDueDate("today", lateZurich, "Europe/Zurich")).toBe("2026-12-29");
+    expect(parseDueDate("today", lateZurich, "UTC")).toBe("2026-12-28");
+    expect(parseTaskSentence("remind me to call Paul today", lateZurich, "Europe/Zurich")).toEqual({
+      title: "Call Paul",
+      priority: "medium",
+      dueDate: "2026-12-29",
+    });
+    const lateNewYork = new Date("2026-12-29T01:30:00Z");
+    expect(parseDueDate("today", lateNewYork, "America/New_York")).toBe("2026-12-28");
+    expect(parseDueDate("today", lateNewYork, "UTC")).toBe("2026-12-29");
+    expect(parseDueDate("tomorrow", lateNewYork, "America/New_York")).toBe("2026-12-29");
+  });
 });
 
 describe("parseDueDate", () => {
@@ -56,6 +124,7 @@ describe("parseDueDate", () => {
   test("resolves weekdays, including today and next week", () => {
     expect(parseDueDate("Monday", now)).toBe("2026-12-28");
     expect(parseDueDate("Friday", now)).toBe("2027-01-01");
+    expect(parseDueDate("next Friday", now)).toBe("2027-01-01");
     expect(parseDueDate("next Monday", now)).toBe("2027-01-04");
     expect(parseDueDate("wed", now)).toBe("2026-12-30");
   });

@@ -1,10 +1,5 @@
 import type { Database } from "@atlas/db";
-import {
-  tasks,
-  type TaskPriority,
-  type TaskSource,
-  type TaskStatus,
-} from "@atlas/db/schema/tasks";
+import { tasks, type TaskPriority, type TaskSource, type TaskStatus } from "@atlas/db/schema/tasks";
 import { and, desc, eq, sql } from "drizzle-orm";
 
 export type Task = typeof tasks.$inferSelect;
@@ -16,6 +11,12 @@ export class TaskNotFoundError extends Error {
   }
 }
 
+export class TaskCompletedError extends Error {
+  constructor(title: string) {
+    super(`Task "${title}" is already completed.`);
+  }
+}
+
 export type NewTask = {
   userId: string;
   title: string;
@@ -24,22 +25,24 @@ export type NewTask = {
   source?: TaskSource;
 };
 
-/** Open tasks ordered by due date (undated last), then priority, then creation time. */
+/**
+ * Open tasks ordered by due date (undated last), then priority, then creation time.
+ * Completed tasks are ordered by completion time, newest first.
+ */
 export function listTasks(db: Database, userId: string, status: TaskStatusFilter = "open") {
+  const order =
+    status === "completed"
+      ? [sql`${tasks.completedAt} desc nulls last`, desc(tasks.createdAt)]
+      : [
+          sql`${tasks.dueDate} asc nulls last`,
+          sql`case ${tasks.priority} when 'high' then 0 when 'medium' then 1 else 2 end`,
+          desc(tasks.createdAt),
+        ];
   return db
     .select()
     .from(tasks)
-    .where(
-      and(
-        eq(tasks.userId, userId),
-        status === "all" ? undefined : eq(tasks.status, status),
-      ),
-    )
-    .orderBy(
-      sql`${tasks.dueDate} asc nulls last`,
-      sql`case ${tasks.priority} when 'high' then 0 when 'medium' then 1 else 2 end`,
-      desc(tasks.createdAt),
-    );
+    .where(and(eq(tasks.userId, userId), status === "all" ? undefined : eq(tasks.status, status)))
+    .orderBy(...order);
 }
 
 export async function createTask(db: Database, input: NewTask): Promise<Task> {
@@ -62,9 +65,23 @@ export async function setTaskStatus(
   userId: string,
   status: TaskStatus,
 ): Promise<Task> {
+  if (status === "completed") {
+    const [updated] = await db
+      .update(tasks)
+      .set({ status, completedAt: new Date() })
+      .where(and(eq(tasks.id, id), eq(tasks.userId, userId), eq(tasks.status, "open")))
+      .returning();
+    if (updated) return updated;
+    const [existing] = await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, id), eq(tasks.userId, userId)));
+    if (!existing) throw new TaskNotFoundError();
+    return existing;
+  }
   const [updated] = await db
     .update(tasks)
-    .set({ status, completedAt: status === "completed" ? new Date() : null })
+    .set({ status, completedAt: null })
     .where(and(eq(tasks.id, id), eq(tasks.userId, userId)))
     .returning();
   if (!updated) throw new TaskNotFoundError();
@@ -80,9 +97,16 @@ export async function setTaskPriority(
   const [updated] = await db
     .update(tasks)
     .set({ priority })
-    .where(and(eq(tasks.id, id), eq(tasks.userId, userId)))
+    .where(and(eq(tasks.id, id), eq(tasks.userId, userId), eq(tasks.status, "open")))
     .returning();
-  if (!updated) throw new TaskNotFoundError();
+  if (!updated) {
+    const [existing] = await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, id), eq(tasks.userId, userId)));
+    if (!existing) throw new TaskNotFoundError();
+    throw new TaskCompletedError(existing.title);
+  }
   return updated;
 }
 
@@ -95,8 +119,15 @@ export async function setTaskDueDate(
   const [updated] = await db
     .update(tasks)
     .set({ dueDate })
-    .where(and(eq(tasks.id, id), eq(tasks.userId, userId)))
+    .where(and(eq(tasks.id, id), eq(tasks.userId, userId), eq(tasks.status, "open")))
     .returning();
-  if (!updated) throw new TaskNotFoundError();
+  if (!updated) {
+    const [existing] = await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, id), eq(tasks.userId, userId)));
+    if (!existing) throw new TaskNotFoundError();
+    throw new TaskCompletedError(existing.title);
+  }
   return updated;
 }
