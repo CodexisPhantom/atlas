@@ -2,6 +2,7 @@ import type { Database } from "@atlas/db";
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import { mockAudit } from "evlog";
+import { z } from "zod";
 
 import { decide } from "../approvals/service";
 import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
@@ -19,6 +20,17 @@ let calls = 0;
 beforeAll(async () => {
   db = await createTestDb(userId);
   registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
+  registry.register({
+    name: "test_tasks",
+    proposalTypes: [
+      {
+        actionType: "create_task",
+        schema: z.object({ to: z.string() }),
+        preview: () => "Task",
+        async execute() {},
+      },
+    ],
+  });
   const list = createChatTools({ db, userId, sessionId: "s1", registry });
   tools = Object.fromEntries(list.map((tool) => [tool.definition.name, tool]));
 });
