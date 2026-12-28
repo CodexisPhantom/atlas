@@ -18,6 +18,7 @@ import {
   pseudonymizedPrompt,
   vaultAad,
 } from "./triage";
+import { metered } from "../metered";
 
 export const draftTones = ["neutral", "friendly", "formal", "direct"] as const;
 export const draftLengths = ["short", "medium", "long"] as const;
@@ -99,7 +100,12 @@ export async function draftReply(
   }
 
   let text = (
-    await ask(ai, systemFor({ tone, length, privacy }), prompt, `mail:${threadId}`)
+    await ask(
+      metered(ai, db, userId, "draft"),
+      systemFor({ tone, length, privacy }),
+      prompt,
+      `mail:${threadId}`,
+    )
   ).trim();
   if (vault) {
     const restored = restore(text, vault);

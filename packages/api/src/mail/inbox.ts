@@ -104,6 +104,9 @@ export async function withMessages(db: Database, page: ThreadRow[]): Promise<Inb
   });
 }
 
+/** A message in INBOX (Gmail: the `\\Inbox` label). */
+export const inInbox = sql`(${mailMessages.folder} = 'INBOX' or '\\Inbox' = any(${mailMessages.labels}))`;
+
 /**
  * One inbox page from the mirror, newest thread first. The cursor is an offset: simple, and
  * a thread arriving mid-scroll only shifts a row, which an inbox tolerates.
@@ -132,7 +135,7 @@ export async function listThreads(
         opts.accountId ? eq(mailThreads.accountId, opts.accountId) : undefined,
         opts.scope === "all"
           ? undefined
-          : sql`exists (select 1 from ${mailMessages} where ${mailMessages.threadId} = ${mailThreads.id} and (${mailMessages.folder} = 'INBOX' or '\\Inbox' = any(${mailMessages.labels})))`,
+          : sql`exists (select 1 from ${mailMessages} where ${mailMessages.threadId} = ${mailThreads.id} and ${inInbox})`,
       ),
     )
     .orderBy(sql`${mailThreads.lastMessageAt} desc nulls last`, desc(mailThreads.id))

@@ -255,6 +255,15 @@ describe("send_email executor", () => {
     expect(smtp.sent).toHaveLength(0);
   });
 
+  test("a payload without an account is sent from the only enabled one", async () => {
+    const { db, threadId } = await seed();
+    const { smtp, open } = fakeMail();
+    const p = await approved(db, threadId, { accountId: undefined, from: undefined });
+    const done = await executeProposal(db, p.id, mailExecutors(db, open));
+    expect(done.status).toBe("executed");
+    expect(smtp.sent).toHaveLength(1);
+  });
+
   test("an account that is not the user's is refused", async () => {
     const { db, threadId } = await seed();
     const { smtp, open } = fakeMail();

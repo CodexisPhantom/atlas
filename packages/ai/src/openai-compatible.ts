@@ -23,6 +23,7 @@ export async function* streamOpenAICompatible(
   const body = {
     model: config.model,
     stream: true,
+    stream_options: { include_usage: true },
     messages: messages.map(toWire),
     ...(tools.length > 0 && {
       tools: tools.map((tool) => ({ type: "function", function: tool })),
@@ -31,6 +32,8 @@ export async function* streamOpenAICompatible(
 
   // Tool calls arrive in fragments keyed by index; emit them once the stream ends.
   const pending = new Map<number, { id: string; name: string; args: string }>();
+
+  let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
 
   for await (const data of postSSE(
     `${config.baseUrl}/chat/completions`,
@@ -46,7 +49,11 @@ export async function* streamOpenAICompatible(
     }
     if (data === "[DONE]") break;
 
-    let chunk: { choices?: { delta?: Delta }[]; error?: { message?: string } };
+    let chunk: {
+      choices?: { delta?: Delta }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+      error?: { message?: string };
+    };
     try {
       chunk = JSON.parse(data);
     } catch {
@@ -58,6 +65,7 @@ export async function* streamOpenAICompatible(
       return;
     }
 
+    if (chunk.usage) usage = chunk.usage;
     const delta = chunk.choices?.[0]?.delta;
     if (delta?.content) yield { type: "text", delta: delta.content };
     for (const part of delta?.tool_calls ?? []) {
@@ -67,6 +75,14 @@ export async function* streamOpenAICompatible(
       call.args += part.function?.arguments ?? "";
       pending.set(part.index, call);
     }
+  }
+
+  if (usage) {
+    yield {
+      type: "usage",
+      inputTokens: usage.prompt_tokens ?? 0,
+      outputTokens: usage.completion_tokens ?? 0,
+    };
   }
 
   for (const call of pending.values()) {

@@ -233,6 +233,26 @@ describe("google", () => {
   });
 });
 
+describe("usage", () => {
+  const cases = {
+    openai: [{ choices: [], usage: { prompt_tokens: 7, completion_tokens: 3 } }],
+    anthropic: [
+      { type: "message_start", message: { usage: { input_tokens: 5, cache_read_input_tokens: 2 } } },
+      { type: "message_delta", usage: { output_tokens: 3 } },
+    ],
+    google: [{ usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 2, thoughtsTokenCount: 1 } }],
+  };
+
+  for (const [provider, events] of Object.entries(cases)) {
+    test(`${provider} reports the billed tokens once`, async () => {
+      mockFetch(() => sse(events));
+      expect(await collect(provider as ProviderName)).toEqual([
+        { type: "usage", inputTokens: 7, outputTokens: 3 },
+      ]);
+    });
+  }
+});
+
 describe("error paths", () => {
   const providers: ProviderName[] = ["openai", "anthropic", "google"];
 

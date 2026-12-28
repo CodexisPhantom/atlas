@@ -1,5 +1,6 @@
 import type { RouterClient } from "@orpc/server";
 
+import { dashboardStats } from "../dashboard";
 import { protectedProcedure, publicProcedure } from "../index";
 import { approvalsRouter } from "./approvals";
 import { calendarRouter } from "./calendar";
@@ -17,6 +18,9 @@ export const appRouter = {
       user: context.session?.user,
     };
   }),
+  dashboard: protectedProcedure.handler(({ context }) =>
+    dashboardStats(context.db, context.session.user.id),
+  ),
   chat: chatRouter,
   approvals: approvalsRouter,
   mail: mailRouter,

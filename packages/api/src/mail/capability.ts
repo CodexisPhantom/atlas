@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Capability, ProposalType } from "../capabilities/types";
-import { MailAccountNotFoundError, withMailAccount } from "./accounts";
+import { listMailAccounts, MailAccountNotFoundError, withMailAccount } from "./accounts";
 import type { MailConnectionConfig, MailConnector } from "./connector";
 
 /** The payload can be edited by the user, so it is checked again at send time. */
@@ -17,6 +17,38 @@ export const sendEmailSchema = z.object({
   inReplyTo: z.string().optional(),
   references: z.array(z.string()).default([]),
 });
+
+/**
+ * Completes a `send_email` payload written by the model, which cannot know account ids: the
+ * sender is `from` (or a known `accountId`), else the user's only enabled account. Returns
+ * an error the model can act on instead of a payload that would fail after approval.
+ */
+export async function prepareEmail(
+  db: Database,
+  userId: string,
+  payload: Record<string, unknown>,
+): Promise<{ payload: Record<string, unknown> } | { error: string }> {
+  const accounts = (await listMailAccounts(db, userId)).filter((account) => account.enabled);
+  if (accounts.length === 0) {
+    return { error: "No mail account can send. Ask the user to connect or enable one." };
+  }
+  const from = typeof payload.from === "string" ? payload.from.toLowerCase() : undefined;
+  const account = from
+    ? accounts.find((candidate) => candidate.email.toLowerCase() === from)
+    : (accounts.find((candidate) => candidate.id === payload.accountId) ??
+      (accounts.length === 1 ? accounts[0] : undefined));
+  if (!account) {
+    const addresses = accounts.map((candidate) => candidate.email).join(", ");
+    return { error: `Set \`from\` to one of: ${addresses}. Ask the user if it is unclear.` };
+  }
+  const completed = { ...payload, accountId: account.id, from: account.email };
+  const parsed = sendEmailSchema.safeParse(completed);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`);
+    return { error: `Invalid email payload: ${issues.join("; ")}` };
+  }
+  return { payload: completed };
+}
 
 const asText = (value: unknown) => (typeof value === "string" ? value : "");
 const asAddresses = (value: unknown) =>
@@ -61,7 +93,14 @@ function sendEmailType({ db, encryptionKey: key, open }: MailCapabilityOptions):
     preview: previewEmail,
     auditResult: () => undefined,
     async execute(payload, proposal) {
-      const parsed = sendEmailSchema.safeParse(payload);
+      // Proposals filed without going through the chat tools may name no account yet.
+      let complete = payload;
+      if (!payload.accountId) {
+        const prepared = await prepareEmail(db, proposal.userId, payload);
+        if ("error" in prepared) throw new Error(prepared.error);
+        complete = prepared.payload;
+      }
+      const parsed = sendEmailSchema.safeParse(complete);
       if (!parsed.success) {
         const { path, message } = parsed.error.issues[0]!;
         throw new Error(`Invalid email proposal: ${path.join(".")} ${message}`);

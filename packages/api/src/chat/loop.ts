@@ -40,7 +40,7 @@ export async function* runToolLoop(options: ToolLoopOptions): AsyncGenerator<Cha
       if (event.type === "text") {
         content += event.delta;
         yield event;
-      } else {
+      } else if (event.type === "tool_call") {
         calls.push(event.call);
       }
     }

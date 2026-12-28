@@ -11,8 +11,17 @@ import {
 
 type WireMessage = { role: "user" | "assistant"; content: string | Record<string, unknown>[] };
 
+type Usage = {
+  input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number;
+  output_tokens?: number;
+};
+
 type Event = {
   type: string;
+  message?: { usage?: Usage };
+  usage?: Usage;
   index?: number;
   content_block?: { type: string; id?: string; name?: string };
   delta?: { type: string; text?: string; partial_json?: string };
@@ -47,6 +56,9 @@ export async function* streamAnthropic(
 
   const blocks = new Map<number, { id: string; name: string; json: string }>();
 
+  // `message_start` carries the input counts, `message_delta` the running output count.
+  let usage: Usage | undefined;
+
   for await (const data of postSSE(
     `${config.baseUrl}/messages`,
     { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01", ...sessionHeader(config) },
@@ -64,6 +76,9 @@ export async function* streamAnthropic(
       yield aiError("malformed stream chunk");
       return;
     }
+
+    const reported = event.message?.usage ?? event.usage;
+    if (reported) usage = { ...usage, ...reported };
 
     const index = event.index ?? 0;
     switch (event.type) {
@@ -100,6 +115,17 @@ export async function* streamAnthropic(
         break;
       }
     }
+  }
+
+  if (usage) {
+    yield {
+      type: "usage",
+      inputTokens:
+        (usage.input_tokens ?? 0) +
+        (usage.cache_creation_input_tokens ?? 0) +
+        (usage.cache_read_input_tokens ?? 0),
+      outputTokens: usage.output_tokens ?? 0,
+    };
   }
 }
 

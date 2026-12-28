@@ -7,16 +7,45 @@
 	import TrayIcon from 'phosphor-svelte/lib/Tray';
 	import { authClient } from '#lib/auth-client.js';
 	import { orpc } from '#lib/orpc.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import BarChart from '#lib/components/bar-chart.svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 
 	const sessionQuery = authClient.useSession();
 
-	const healthCheck = createQuery(() => orpc.healthCheck.queryOptions());
-	const privateDataQuery = createQuery(() => orpc.privateData.queryOptions());
+	const stats = createQuery(() => orpc.dashboard.queryOptions());
 
 	const userName = $derived($sessionQuery.data?.user.name || $sessionQuery.data?.user.email || '');
+
+	const number = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+	const categoryLabels = {
+		actionable: 'Needs action',
+		fyi: 'For your information',
+		newsletter: 'Newsletters',
+		noise: 'Noise'
+	};
+	const featureLabels = { chat: 'Chat', triage: 'Mail triage', draft: 'Reply drafts' };
+
+	const mail = $derived(stats.data?.mail);
+	const ai = $derived(stats.data?.ai);
+	const inboxFigures = $derived(
+		mail && [
+			{ label: 'Threads in inbox', value: mail.threads },
+			{ label: 'Unread', value: mail.unread },
+			{ label: 'Awaiting approval', value: mail.pendingApprovals }
+		]
+	);
+	const aiFigures = $derived.by(() => {
+		if (!ai) return;
+		const total = (key: 'calls' | 'inputTokens' | 'outputTokens') =>
+			ai.features.reduce((n, row) => n + row[key], 0);
+		return [
+			{ label: 'Model calls', value: total('calls') },
+			{ label: 'Input tokens', value: total('inputTokens') },
+			{ label: 'Output tokens', value: total('outputTokens') }
+		];
+	});
 
 	const nextSteps = [
 		{
@@ -46,7 +75,7 @@
 	];
 </script>
 
-<div class="mx-auto w-full max-w-3xl space-y-6 p-4 md:p-6">
+<div class="w-full space-y-6 p-4 md:p-6">
 	<div class="space-y-1">
 		<h1 class="font-heading text-2xl font-medium">Dashboard</h1>
 		<p class="text-sm text-muted-foreground">
@@ -58,37 +87,77 @@
 		</p>
 	</div>
 
-	<div class="grid gap-4 sm:grid-cols-2">
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Atlas API</Card.Description>
-				<Card.Title>
-					{#if healthCheck.isLoading}
-						<Skeleton class="h-5 w-28" />
-					{:else if healthCheck.data}
-						<Badge>Connected</Badge>
-					{:else}
-						<Badge variant="destructive">Disconnected</Badge>
-					{/if}
-				</Card.Title>
-			</Card.Header>
-		</Card.Root>
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Your account</Card.Description>
-				<Card.Title>
-					{#if privateDataQuery.isLoading}
-						<Skeleton class="h-5 w-40" />
-					{:else if privateDataQuery.data}
-						{privateDataQuery.data.message}
-					{:else}
-						<span class="text-muted-foreground text-sm font-normal">
-							Could not load your account details.
-						</span>
-					{/if}
-				</Card.Title>
-			</Card.Header>
-		</Card.Root>
+	{#snippet figures(items: { label: string; value: number }[])}
+		<dl class="grid grid-cols-3 gap-4">
+			{#each items as item (item.label)}
+				<div class="flex flex-col-reverse justify-end gap-1">
+					<dt class="text-xs text-muted-foreground">{item.label}</dt>
+					<dd class="font-heading text-3xl tabular-nums">{number.format(item.value)}</dd>
+				</div>
+			{/each}
+		</dl>
+	{/snippet}
+
+	<div class="grid gap-4 xl:grid-cols-2">
+		{#if stats.isError}
+			<Alert.Root variant="destructive" class="xl:col-span-2">
+				<Alert.Title>Could not load your stats</Alert.Title>
+				<Alert.Description>Check that the Atlas API is running, then reload.</Alert.Description>
+			</Alert.Root>
+		{:else if !mail || !ai || !inboxFigures || !aiFigures}
+			<Skeleton class="h-72 w-full" />
+			<Skeleton class="h-72 w-full" />
+		{:else}
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>Mail</Card.Title>
+					<Card.Description>Your inbox now, and mail received over 14 days.</Card.Description>
+				</Card.Header>
+				<Card.Content class="flex flex-col gap-6">
+					{@render figures(inboxFigures)}
+					<BarChart label="Messages received per day" data={mail.received} />
+					<dl class="flex flex-col divide-y border-t text-sm">
+						{#each mail.categories as row (row.category)}
+							<div class="flex justify-between py-2">
+								<dt>{row.category ? categoryLabels[row.category] : 'Not triaged yet'}</dt>
+								<dd class="tabular-nums">{number.format(row.threads)}</dd>
+							</div>
+						{/each}
+					</dl>
+				</Card.Content>
+			</Card.Root>
+
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>AI usage</Card.Title>
+					<Card.Description>Model calls and tokens over 14 days.</Card.Description>
+				</Card.Header>
+				<Card.Content class="flex flex-col gap-6">
+					{@render figures(aiFigures)}
+					<BarChart label="Tokens per day" data={ai.tokens} />
+					<table class="w-full border-t text-sm">
+						<thead class="text-left text-xs text-muted-foreground">
+							<tr>
+								<th class="py-2 font-normal">Used by</th>
+								<th class="py-2 text-right font-normal">Calls</th>
+								<th class="py-2 text-right font-normal">Input</th>
+								<th class="py-2 text-right font-normal">Output</th>
+							</tr>
+						</thead>
+						<tbody class="divide-y border-t tabular-nums">
+							{#each ai.features as row (row.feature)}
+								<tr>
+									<th class="py-2 text-left font-normal">{featureLabels[row.feature]}</th>
+									<td class="py-2 text-right">{number.format(row.calls)}</td>
+									<td class="py-2 text-right">{number.format(row.inputTokens)}</td>
+									<td class="py-2 text-right">{number.format(row.outputTokens)}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</Card.Content>
+			</Card.Root>
+		{/if}
 	</div>
 
 	<Card.Root>

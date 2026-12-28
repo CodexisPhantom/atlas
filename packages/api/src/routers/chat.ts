@@ -10,6 +10,7 @@ import { z } from "zod";
 import { createCapabilityRegistry } from "../capabilities";
 import { runToolLoop, type ChatEvent } from "../chat/loop";
 import { createChatTools } from "../chat/tools";
+import { metered } from "../metered";
 import { protectedProcedure } from "../index";
 
 const SYSTEM_PROMPT =
@@ -117,9 +118,10 @@ export const chatRouter = {
       const history = toHistory(await loadMessages(db, input.sessionId));
 
       const registry = createCapabilityRegistry({ db, encryptionKey: context.encryptionKey });
+      const model = metered(ai, db, context.session.user.id, "chat");
       yield* runToolLoop({
         history,
-        streamChat: (messages, tools) => ai.streamChat(messages, tools, input.sessionId),
+        streamChat: (messages, tools) => model.streamChat(messages, tools, input.sessionId),
         tools: createChatTools({
           db,
           userId: context.session.user.id,

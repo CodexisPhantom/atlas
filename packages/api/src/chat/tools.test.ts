@@ -5,6 +5,7 @@ import { mockAudit } from "evlog";
 
 import { decide } from "../approvals/service";
 import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
+import { createMailAccount } from "../mail/accounts";
 import { assertOwnSession } from "../routers/chat";
 import { createTestDb } from "../test-db";
 import { createChatTools, type Tool } from "./tools";
@@ -26,7 +27,7 @@ function run(name: string, args: Record<string, unknown>) {
   return tools[name]!.run(args, { id: `call-${++calls}`, name, arguments: args }) as Promise<any>;
 }
 
-const draft = { actionType: "send_email", summary: "Email Marie", payload: { to: "m@x.y" } };
+const draft = { actionType: "create_task", summary: "Call Marie", payload: { to: "m@x.y" } };
 
 describe("chat approval tools", () => {
   test("the model can only create, list, read and edit", () => {
@@ -59,7 +60,7 @@ describe("chat approval tools", () => {
     const edited = await run("edit_proposal", { id: created.id, payload: { to: "new@x.y" } });
     expect(edited).toMatchObject({
       status: "edited",
-      summary: "Email Marie",
+      summary: "Call Marie",
       payload: { to: "new@x.y" },
     });
   });
@@ -79,6 +80,59 @@ describe("chat approval tools", () => {
     await expect(
       get.run({ id: created.id }, { id: "c", name: "get_proposal", arguments: {} }),
     ).rejects.toThrow("Proposal not found");
+  });
+});
+
+describe("chat email proposals", () => {
+  const mail = { to: ["m@x.com"], subject: "Friday", text: "See you then." };
+  const email = (payload: Record<string, unknown>) =>
+    run("create_proposal", { actionType: "send_email", summary: "Email Marie", payload });
+  const connect = (address: string) =>
+    createMailAccount(db, new Uint8Array(32), {
+      userId,
+      provider: "gmail",
+      email: address,
+      password: "pw",
+    });
+
+  // The tests share the database and add one account at a time.
+  test("without a mail account nothing is proposed", async () => {
+    expect(await email(mail)).toEqual({ error: expect.stringContaining("No mail account") });
+  });
+
+  test("the only account is used", async () => {
+    const { id } = await connect("me@x.com");
+    const created = await email({ ...mail, accountId: "made-up" });
+    expect(created.payload).toEqual({ ...mail, accountId: id, from: "me@x.com" });
+  });
+
+  test("an invalid payload reports every field and proposes nothing", async () => {
+    const before = (await run("list_proposals", {})).proposals.length;
+    const { error } = await email({ to: ["Marie"], subject: "Friday", body: "See you then." });
+    expect(error).toContain("to.0");
+    expect(error).toContain("text");
+    expect((await run("list_proposals", {})).proposals).toHaveLength(before);
+  });
+
+  test("with several accounts the model has to name one", async () => {
+    const second = await connect("work@x.com");
+    const { error } = await email(mail);
+    expect(error).toContain("me@x.com, work@x.com");
+    expect((await email({ ...mail, from: "nobody@x.com" })).error).toContain("me@x.com");
+    const created = await email({ ...mail, from: "Work@x.com" });
+    expect(created.payload).toMatchObject({ accountId: second.id, from: "work@x.com" });
+  });
+
+  test("an edit is checked the same way", async () => {
+    const created = await email({ ...mail, from: "me@x.com" });
+    const bad = await run("edit_proposal", { id: created.id, payload: mail });
+    expect(bad.error).toContain("me@x.com, work@x.com");
+    const edited = await run("edit_proposal", {
+      id: created.id,
+      payload: { ...created.payload, from: "work@x.com" },
+    });
+    expect(edited.payload).toMatchObject({ from: "work@x.com" });
+    expect(edited.payload.accountId).not.toBe(created.payload.accountId);
   });
 });
 

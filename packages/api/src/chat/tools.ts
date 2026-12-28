@@ -11,6 +11,7 @@ import {
   type Proposal,
   UnknownProposalTypeError,
 } from "../approvals/service";
+import { prepareEmail } from "../mail/capability";
 
 export type { Tool } from "../capabilities/types";
 
@@ -37,6 +38,10 @@ const asObject = (value: unknown) =>
   value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+
+const PAYLOAD_HELP =
+  "For send_email: { from?: the user's sending address, to: string[], cc?: string[], " +
+  "subject: string, text: string (plain-text body) }.";
 
 /**
  * Chat tools over the approval queue plus the tools each registered capability declares.
@@ -66,7 +71,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
               ...(actionTypes.length ? { enum: actionTypes } : {}),
             },
             summary: { type: "string", description: "One line the user reads in the queue" },
-            payload: { type: "object", description: "Action details" },
+            payload: { type: "object", description: `Action details. ${PAYLOAD_HELP}` },
           },
           required: ["actionType", "summary"],
         },
@@ -75,6 +80,12 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         const actionType = asString(args.actionType);
         const summary = asString(args.summary);
         if (!actionType || !summary) return { error: "actionType and summary must be strings" };
+        let payload = asObject(args.payload) ?? {};
+        if (actionType === "send_email") {
+          const email = await prepareEmail(db, userId, payload);
+          if ("error" in email) return email;
+          payload = email.payload;
+        }
         try {
           const proposal = await createProposal(
             db,
@@ -83,7 +94,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
               actor: "chat",
               actionType,
               summary,
-              payload: asObject(args.payload) ?? {},
+              payload,
               // A replayed tool call maps to the same proposal.
               idempotencyKey: `chat:${sessionId}:${call.id}`,
             },
@@ -142,7 +153,10 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
           properties: {
             id: { type: "string" },
             summary: { type: "string" },
-            payload: { type: "object", description: "Replaces the whole payload" },
+            payload: {
+              type: "object",
+              description: `Replaces the whole payload. ${PAYLOAD_HELP}`,
+            },
           },
           required: ["id"],
         },
@@ -151,10 +165,14 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         const id = asString(args.id);
         if (!id) return { error: "id must be a string" };
         const summary = asString(args.summary);
-        const payload = asObject(args.payload);
+        let payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
-        const edited = await decide(db, id, userId, { event: "edit", summary, payload }, "chat");
-        return view(edited);
+        if (payload && (await getProposal(db, id, userId, "chat")).actionType === "send_email") {
+          const email = await prepareEmail(db, userId, payload);
+          if ("error" in email) return email;
+          payload = email.payload;
+        }
+        return view(await decide(db, id, userId, { event: "edit", summary, payload }, "chat"));
       },
     },
   ];
