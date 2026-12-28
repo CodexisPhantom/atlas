@@ -1,14 +1,28 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { MODEL, PROVIDER, THINKING, runPi, type Usage } from "../lib/runner";
+import {
+  MODEL,
+  PROVIDER,
+  THINKING,
+  alternateArms,
+  redactDeep,
+  runPi,
+  type PathReplacement,
+  type Usage,
+} from "../lib/runner";
 
 const WORK = join(tmpdir(), "atlas-research-skill-vs-inline");
 const SKILLS = join(import.meta.dir, "skills");
 const RAW_DIR = join(import.meta.dir, "raw");
 const RESULTS_FILE = join(import.meta.dir, "results.json");
+const ROOT = resolve(import.meta.dir, "../..");
+const REDACTIONS: PathReplacement[] = [
+  { path: ROOT, label: "<REPO>" },
+  { path: WORK, label: "<WORK>" },
+];
 const BASE_SYSTEM =
   "You are a coding assistant working in an empty project. Read the task, use the available tools, and produce the requested file. Do not ask questions.";
 
@@ -41,7 +55,8 @@ type RareVariant = {
 type UnusedVariant = {
   id: string;
   notes: string;
-  required: string[];
+  requiredPatterns: RegExp[];
+  forbiddenPatterns?: RegExp[];
 };
 
 const frequentVariants: FrequentVariant[] = [
@@ -131,17 +146,21 @@ const unusedVariants: UnusedVariant[] = [
   {
     id: "launch",
     notes: "The project launch moved from 3 June to 12 May. The budget stays flat.",
-    required: ["12 May", "launch"],
+    requiredPatterns: [/\blaunch\b/i, /\b12\s+may\b/i],
+    forbiddenPatterns: [
+      /\bfrom\s+12\s+may\s+to\s+3\s+june\b/i,
+      /\bmoved\s+(?:from\s+12\s+may\s+)?to\s+3\s+june\b/i,
+    ],
   },
   {
     id: "vendor",
     notes: "The new stationery vendor is Papeterie Leman, and the first delivery arrives on 9 April.",
-    required: ["Papeterie Leman", "9 April"],
+    requiredPatterns: [/\bpapeterie\s+leman\b/i, /\b9\s+april\b/i],
   },
   {
     id: "training",
     notes: "Teacher training runs on 21 August in room B204 and lasts two hours.",
-    required: ["21 August", "B204"],
+    requiredPatterns: [/\b21\s+august\b/i, /\bb204\b/i],
   },
 ];
 
@@ -158,6 +177,129 @@ function resetWork(): void {
 
 type Score = { success: boolean; rubric: number; checks: Record<string, boolean>; detail: string };
 
+function scanSource(source: string): { withoutComments: string; code: string; singleQuoted: boolean } {
+  let withoutComments = "";
+  let code = "";
+  let singleQuoted = false;
+  let state: "code" | "line" | "block" | "single" | "double" | "template" = "code";
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]!;
+    const next = source[index + 1];
+    if (state === "code") {
+      if (char === "/" && next === "/") {
+        state = "line";
+        index += 1;
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        state = "block";
+        index += 1;
+        continue;
+      }
+      if (char === "'" || char === '"' || char === "`") {
+        if (char === "'") singleQuoted = true;
+        state = char === "'" ? "single" : char === '"' ? "double" : "template";
+        withoutComments += char;
+        code += '""';
+        continue;
+      }
+      withoutComments += char;
+      code += char;
+      continue;
+    }
+    if (state === "line") {
+      if (char === "\n") {
+        state = "code";
+        withoutComments += "\n";
+        code += "\n";
+      }
+      continue;
+    }
+    if (state === "block") {
+      if (char === "*" && next === "/") {
+        state = "code";
+        index += 1;
+      } else if (char === "\n") {
+        withoutComments += "\n";
+        code += "\n";
+      }
+      continue;
+    }
+    withoutComments += char;
+    if (char === "\\") {
+      if (next !== undefined) {
+        withoutComments += next;
+        index += 1;
+      }
+      continue;
+    }
+    if (char === "\n") code += "\n";
+    if (
+      (state === "single" && char === "'") ||
+      (state === "double" && char === '"') ||
+      (state === "template" && char === "`")
+    ) {
+      state = "code";
+    }
+  }
+  return { withoutComments, code, singleQuoted };
+}
+
+function hasExternalImport(source: string): boolean {
+  const specifiers: string[] = [];
+  for (const match of source.matchAll(/\bfrom\s*["']([^"']+)["']/g)) specifiers.push(match[1]!);
+  for (const match of source.matchAll(/\bimport\s*["']([^"']+)["']/g)) specifiers.push(match[1]!);
+  for (const match of source.matchAll(/\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/g)) {
+    specifiers.push(match[1]!);
+  }
+  return specifiers.some(
+    (specifier) =>
+      !(specifier.startsWith("node:") || specifier.startsWith("bun:") || specifier.startsWith(".")),
+  );
+}
+
+function hasSemicolons(code: string): boolean {
+  for (const rawLine of code.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (
+      line.endsWith("{") ||
+      line.endsWith("}") ||
+      line.endsWith(",") ||
+      line.endsWith(";") ||
+      line.endsWith("(") ||
+      line.endsWith("[") ||
+      line.endsWith("=>") ||
+      line.endsWith("=") ||
+      line.endsWith("+") ||
+      line.endsWith("-") ||
+      line.endsWith("*") ||
+      line.endsWith("/") ||
+      line.endsWith("&&") ||
+      line.endsWith("||") ||
+      line.endsWith("?") ||
+      line.endsWith(":") ||
+      line.endsWith("|") ||
+      line.endsWith("&")
+    ) {
+      continue;
+    }
+    if (/^(?:if|for|while|switch|catch)\b/.test(line) && line.endsWith(")")) continue;
+    if (/^(?:export\s+)?(?:async\s+)?function\b/.test(line) && line.endsWith(")")) continue;
+    return false;
+  }
+  return true;
+}
+
+function hasTwoSpaceIndent(code: string): boolean {
+  return code.split(/\r?\n/).every((line) => {
+    if (!line.trim()) return true;
+    const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+    if (indent.includes("\t")) return false;
+    return indent.length % 2 === 0;
+  });
+}
+
 async function scoreFrequentAsync(variant: FrequentVariant): Promise<Score> {
   const file = join(WORK, "src", variant.moduleName);
   const checks: Record<string, boolean> = {
@@ -172,15 +314,21 @@ async function scoreFrequentAsync(variant: FrequentVariant): Promise<Score> {
     return { success: false, rubric: 1, checks, detail: "file missing" };
   }
   const source = readFileSync(file, "utf8");
-  checks.namedExport = new RegExp(`export\\s+(async\\s+)?function\\s+${variant.functionName}\\b`).test(source);
+  const scan = scanSource(source);
+  const exportCount = scan.code.match(/\bexport\b/g)?.length ?? 0;
+  checks.namedExport =
+    exportCount === 1 &&
+    new RegExp(`\\bexport\\s+(?:async\\s+)?function\\s+${variant.functionName}\\b`).test(scan.code);
   checks.jsdocExample = /\/\*\*[\s\S]*?@example[\s\S]*?\*\//.test(source);
-  const noAny = !/:\s*any\b|\bas\s+any\b|<any>/.test(source);
-  const noExternalImport = !/from\s+["'](?!node:|\.)/.test(source);
-  const doubleQuotes = !/from\s+'/.test(source) && !/import\s+'/.test(source);
-  const twoSpaces = !/\t/.test(source);
+  const noAny = !/\bany\b/.test(scan.code);
+  const noExternalImport = !hasExternalImport(scan.withoutComments);
+  const doubleQuotes = !scan.singleQuoted;
+  const semicolons = hasSemicolons(scan.code);
+  const twoSpaces = hasTwoSpaceIndent(scan.code);
   const endsNewline = source.endsWith("\n");
   const underLimit = source.split(/\r?\n/).length <= 80;
-  checks.styleRules = noAny && noExternalImport && doubleQuotes && twoSpaces && endsNewline && underLimit;
+  checks.styleRules =
+    noAny && noExternalImport && doubleQuotes && semicolons && twoSpaces && endsNewline && underLimit;
 
   let detail = "";
   try {
@@ -189,18 +337,38 @@ async function scoreFrequentAsync(variant: FrequentVariant): Promise<Score> {
     if (typeof fn !== "function") {
       return { success: false, rubric: 1, checks, detail: "named export missing" };
     }
+    const firstUnit = variant.units[0]!;
+    const extraValid = `2${firstUnit.suffix}`;
+    const expectedExtra = 2 * firstUnit.multiplier;
     const value = (fn as (input: string) => number)(variant.valid);
-    checks.behavior = value === variant.expected;
-    const expectedPrefix = `Invalid ${variant.functionName.replace(/^parse/, "").toLowerCase()}: `;
-    try {
-      (fn as (input: string) => number)(variant.invalid);
-      checks.errorContract = false;
-      detail = "invalid input did not throw";
-    } catch (error) {
-      checks.errorContract =
-        error instanceof RangeError && String(error.message).startsWith(expectedPrefix);
-      if (!checks.errorContract) detail = `wrong error: ${(error as Error).name}: ${(error as Error).message}`;
+    const extraValue = (fn as (input: string) => number)(extraValid);
+    checks.behavior = value === variant.expected && extraValue === expectedExtra;
+    if (!checks.behavior) {
+      detail = `behavior mismatch: valid=${String(value)} extra=${String(extraValue)}`;
     }
+    const expectedPrefix = `Invalid ${variant.functionName.replace(/^parse/, "").toLowerCase()}: `;
+    const invalidInputs = [
+      "",
+      "   ",
+      variant.invalid,
+      "1x",
+      `0${firstUnit.suffix}`,
+      `1${firstUnit.suffix}30`,
+    ];
+    checks.errorContract = invalidInputs.every((input) => {
+      try {
+        (fn as (input: string) => number)(input);
+        detail = `invalid input accepted: ${JSON.stringify(input)}`;
+        return false;
+      } catch (error) {
+        const ok =
+          error instanceof RangeError && String(error.message).startsWith(expectedPrefix);
+        if (!ok) {
+          detail = `wrong error for ${JSON.stringify(input)}: ${(error as Error).name}: ${(error as Error).message}`;
+        }
+        return ok;
+      }
+    });
     const functional = checks.behavior && checks.errorContract && checks.namedExport;
     const minorMisses = [checks.jsdocExample, checks.styleRules].filter((ok) => !ok).length;
     const rubric = !functional ? (checks.behavior ? 3 : 2) : minorMisses === 0 ? 5 : minorMisses === 1 ? 4 : 3;
@@ -211,9 +379,13 @@ async function scoreFrequentAsync(variant: FrequentVariant): Promise<Score> {
 }
 
 function scoreRare(variant: RareVariant): Score {
+  const outputFile = join(WORK, "data", "v2.json");
+  const scriptExists = existsSync(join(WORK, "migrate.ts"));
+  const outputExisted = existsSync(outputFile);
+  const outputBefore = outputExisted ? readFileSync(outputFile, "utf8") : null;
   const checks: Record<string, boolean> = {
-    scriptExists: existsSync(join(WORK, "migrate.ts")),
-    outputExists: existsSync(join(WORK, "data", "v2.json")),
+    scriptExists,
+    outputExists: outputExisted,
     outputMatches: false,
     stdoutMatch: false,
     inputUnchanged: readFileSync(join(WORK, "data", "v1.json"), "utf8") === `${JSON.stringify(variant.input, null, 2)}\n`,
@@ -224,20 +396,41 @@ function scoreRare(variant: RareVariant): Score {
     return { success: false, rubric: 1, checks, detail: "migrate.ts missing" };
   }
   const source = readFileSync(join(WORK, "migrate.ts"), "utf8");
-  checks.noExternalImport = !/from\s+["'](?!node:|bun:|\.)/.test(source);
+  checks.noExternalImport = !hasExternalImport(scanSource(source).withoutComments);
+  let detail = "";
+  if (outputBefore !== null) {
+    try {
+      const parsed = JSON.parse(outputBefore) as unknown;
+      checks.outputMatches = JSON.stringify(parsed) === JSON.stringify(variant.expected);
+      checks.format =
+        outputBefore.endsWith("\n") && outputBefore === `${JSON.stringify(variant.expected, null, 2)}\n`;
+    } catch (error) {
+      detail = `bad JSON before run: ${(error as Error).message}`;
+    }
+  }
   const run = Bun.spawnSync(["bun", "migrate.ts"], { cwd: WORK, stdout: "pipe", stderr: "pipe" });
   const stdout = run.stdout.toString().trim();
   checks.stdoutMatch = run.exitCode === 0 && stdout === `migrated ${variant.input.length}`;
-  let detail = `exit=${run.exitCode} stdout=${JSON.stringify(stdout)}`;
-  if (checks.outputExists) {
-    const raw = readFileSync(join(WORK, "data", "v2.json"), "utf8");
+  detail = `${detail ? `${detail}; ` : ""}exit=${run.exitCode} stdout=${JSON.stringify(stdout)}`;
+  const outputAfter = existsSync(outputFile) ? readFileSync(outputFile, "utf8") : null;
+  checks.outputExists = outputExisted && outputAfter !== null;
+  if (outputAfter !== null) {
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      checks.outputMatches = JSON.stringify(parsed) === JSON.stringify(variant.expected);
-      checks.format = raw.endsWith("\n") && raw === `${JSON.stringify(variant.expected, null, 2)}\n`;
+      const parsed = JSON.parse(outputAfter) as unknown;
+      checks.outputMatches =
+        checks.outputMatches && JSON.stringify(parsed) === JSON.stringify(variant.expected);
+      checks.format =
+        checks.format &&
+        outputAfter.endsWith("\n") &&
+        outputAfter === `${JSON.stringify(variant.expected, null, 2)}\n`;
     } catch (error) {
-      detail = `bad JSON: ${(error as Error).message}`;
+      checks.outputMatches = false;
+      checks.format = false;
+      detail = `${detail}; bad JSON after run: ${(error as Error).message}`;
     }
+  } else {
+    checks.outputMatches = false;
+    checks.format = false;
   }
   const functional = checks.outputMatches && checks.inputUnchanged && checks.stdoutMatch;
   const minorMisses = [checks.format, checks.noExternalImport].filter((ok) => !ok).length;
@@ -262,9 +455,11 @@ function scoreUnused(variant: UnusedVariant): Score {
   };
   if (!checks.answerExists) return { success: false, rubric: 1, checks, detail: "answer.txt missing" };
   const text = readFileSync(file, "utf8").trim();
-  checks.hasFacts = variant.required.every((fact) => text.toLowerCase().includes(fact.toLowerCase()));
-  const sentenceEnds = text.match(/[.!?](?:\s|$)/g)?.length ?? 0;
-  checks.oneSentence = text.length > 0 && sentenceEnds <= 1;
+  checks.hasFacts =
+    variant.requiredPatterns.every((pattern) => pattern.test(text)) &&
+    !(variant.forbiddenPatterns ?? []).some((pattern) => pattern.test(text));
+  const sentenceEnds = text.match(/[.!?]+["')\]]*(?=\s|$)/g)?.length ?? 0;
+  checks.oneSentence = text.length > 0 && sentenceEnds === 1;
   const rubric = checks.hasFacts ? (checks.oneSentence ? 5 : 4) : text.length > 0 ? 2 : 1;
   return { success: checks.hasFacts, rubric, checks, detail: text.slice(0, 200) };
 }
@@ -334,10 +529,12 @@ async function main(): Promise<void> {
   mkdirSync(RAW_DIR, { recursive: true });
   const records: RunRecord[] = [];
   const scenarios: Scenario[] = ["frequent", "rare-used", "rare-unused"];
+  let pairIndex = 0;
 
   for (const scenario of scenarios) {
     for (let variantIndex = 0; variantIndex < 3; variantIndex += 1) {
-      for (const arm of ["inline", "skill"] as Arm[]) {
+      for (const arm of alternateArms(["inline", "skill"] as const, pairIndex)) {
+        pairIndex += 1;
         resetWork();
         const setup = setupScenario(scenario, variantIndex);
         const skillName = scenario === "frequent" ? "module-rules" : "data-migration";
@@ -382,10 +579,11 @@ async function main(): Promise<void> {
           error: result.error,
           retries: result.retries,
         };
-        records.push(record);
-        writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+        const safeRecord = redactDeep(record, REDACTIONS);
+        records.push(safeRecord);
+        writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(safeRecord, null, 2)}\n`, "utf8");
         await new Promise((resolveSleep) => setTimeout(resolveSleep, 2500));
-        console.log(
+          console.log(
           `${runId}: tokens=${result.usage.totalTokens} iters=${result.iterations} wall=${result.wallMs}ms retries=${result.retries} success=${scoreResult.success} rubric=${scoreResult.rubric}${result.error ? ` error=${result.error}` : ""}`,
         );
       }
@@ -393,11 +591,24 @@ async function main(): Promise<void> {
   }
 
   const summary = summarize(records);
-  writeFileSync(
-    RESULTS_FILE,
-    `${JSON.stringify({ startedAt, finishedAt: new Date().toISOString(), conditions: { provider: PROVIDER, model: MODEL, thinking: THINKING, pi: "1.12.0", bun: Bun.version }, runs: records, summary }, null, 2)}\n`,
-    "utf8",
+  const results = redactDeep(
+    {
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      conditions: {
+        provider: PROVIDER,
+        model: MODEL,
+        thinking: THINKING,
+        pi: "1.12.0",
+        bun: Bun.version,
+        armOrder: "alternates inline and skill across variants; recorded run used fixed order inline then skill",
+      },
+      runs: records,
+      summary,
+    },
+    REDACTIONS,
   );
+  writeFileSync(RESULTS_FILE, `${JSON.stringify(results, null, 2)}\n`, "utf8");
   console.log(JSON.stringify(summary, null, 2));
   rmSync(WORK, { recursive: true, force: true });
 }

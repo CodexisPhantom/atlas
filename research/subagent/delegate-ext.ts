@@ -1,7 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { MODEL, PROVIDER, THINKING } from "../lib/runner";
 
 type Usage = {
   input: number;
@@ -103,6 +105,54 @@ function cleanEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+type ChildResult = {
+  stdout: string;
+  stderr: string;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  error: Error | null;
+};
+
+function runChild(command: string, args: string[], timeoutMs: number): Promise<ChildResult> {
+  return new Promise<ChildResult>((resolve) => {
+    const child = spawn(command, args, {
+      cwd: process.cwd(),
+      env: cleanEnv(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let spawnError: Error | null = null;
+    const limit = 50 * 1024 * 1024;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      if (stdout.length < limit) stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      if (stderr.length < limit) stderr += chunk;
+    });
+    child.on("error", (error) => {
+      spawnError = error;
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeoutMs);
+    child.on("close", (status, signal) => {
+      clearTimeout(timer);
+      resolve({
+        stdout,
+        stderr,
+        status,
+        signal,
+        error: spawnError ?? (timedOut ? new Error("timed out") : null),
+      });
+    });
+  });
+}
+
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "delegate_task",
@@ -129,11 +179,11 @@ export default function (pi: ExtensionAPI) {
         "--mode",
         "json",
         "--provider",
-        "opencode-go",
+        PROVIDER,
         "--model",
-        "deepseek-v4.1-flash",
+        MODEL,
         "--thinking",
-        "low",
+        THINKING,
         "--no-session",
         "--no-extensions",
         "--no-skills",
@@ -147,15 +197,9 @@ export default function (pi: ExtensionAPI) {
         task,
       ];
       const started = performance.now();
-      const result = spawnSync(piBin, args, {
-        cwd: process.cwd(),
-        env: cleanEnv(),
-        encoding: "utf8",
-        timeout: 180_000,
-        maxBuffer: 50 * 1024 * 1024,
-      });
+      const result = await runChild(piBin, args, 180_000);
       const wallMs = Math.round(performance.now() - started);
-      const parsed = parseChild(result.stdout?.toString() ?? "");
+      const parsed = parseChild(result.stdout);
       const record = {
         toolCallId,
         task,
@@ -168,7 +212,7 @@ export default function (pi: ExtensionAPI) {
         retries: parsed.retries,
         toolNames: parsed.toolNames,
         finalText: parsed.finalText,
-        stderr: (result.stderr?.toString() ?? "").slice(0, 2000),
+        stderr: result.stderr.slice(0, 2000),
       };
       const safeId = toolCallId.replace(/[^a-zA-Z0-9_-]/g, "_");
       writeFileSync(join(logDir, `${safeId}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");

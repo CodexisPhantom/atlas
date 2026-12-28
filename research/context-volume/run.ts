@@ -2,13 +2,24 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MODEL, PROVIDER, THINKING, runPi, type Usage } from "../lib/runner";
+import {
+  MODEL,
+  PROVIDER,
+  THINKING,
+  alternateArms,
+  redactDeep,
+  runPi,
+  type PathReplacement,
+  type Usage,
+} from "../lib/runner";
 
 console.log = (...args: unknown[]) => console.error(...args);
 
 const RAW_DIR = join(import.meta.dir, "raw");
 const RESULTS_FILE = join(import.meta.dir, "results.json");
 const THREAD_FILE = join(import.meta.dir, "thread.json");
+const ROOT = join(import.meta.dir, "..", "..");
+const REDACTIONS: PathReplacement[] = [{ path: ROOT, label: "<REPO>" }];
 
 type Party = { name: string; address: string };
 type ThreadMessage = {
@@ -33,6 +44,39 @@ type Task = {
   question: string;
   score: (text: string) => { success: boolean; rubric: number; checks: Record<string, boolean> };
 };
+
+const decisionOwners = [
+  { name: "sofia almeida", pattern: /sofia\s+almeida/gi },
+  { name: "luca ferrari", pattern: /luca\s+ferrari/gi },
+  { name: "priya nair", pattern: /priya\s+nair/gi },
+];
+
+function nearestOwner(text: string, start: number, length: number): string | null {
+  const center = start + length / 2;
+  let nearest: string | null = null;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  for (const owner of decisionOwners) {
+    const pattern = new RegExp(owner.pattern.source, owner.pattern.flags);
+    for (const match of text.matchAll(pattern)) {
+      const matchStart = match.index ?? 0;
+      const distance = Math.abs(matchStart + match[0].length / 2 - center);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = owner.name;
+      }
+    }
+  }
+  return nearest;
+}
+
+function pairedWithOwner(text: string, decision: RegExp, ownerName: string): boolean {
+  const flags = decision.flags.includes("g") ? decision.flags : `${decision.flags}g`;
+  const pattern = new RegExp(decision.source, flags);
+  for (const match of text.matchAll(pattern)) {
+    if (nearestOwner(text, match.index ?? 0, match[0].length) === ownerName) return true;
+  }
+  return false;
+}
 
 const tasks: Task[] = [
   {
@@ -71,9 +115,9 @@ const tasks: Task[] = [
     score: (text) => {
       const lower = text.toLowerCase();
       const checks = {
-        menu: /menu\s+tasting/i.test(text) && /sofia\s+almeida/i.test(text),
-        shuttle: /shuttle\s+bus/i.test(text) && /luca\s+ferrari/i.test(text),
-        budget: /budget\s+cap/i.test(text) && /priya\s+nair/i.test(text),
+        menu: pairedWithOwner(text, /menu\s+tasting/i, "sofia almeida"),
+        shuttle: pairedWithOwner(text, /shuttle\s+bus/i, "luca ferrari"),
+        budget: pairedWithOwner(text, /budget\s+cap/i, "priya nair"),
       };
       const count = [checks.menu, checks.shuttle, checks.budget].filter(Boolean).length;
       const success = count === 3;
@@ -205,9 +249,9 @@ async function main(): Promise<void> {
   console.error("preflight", JSON.stringify(preflight));
 
   const records: RunRecord[] = [];
-  for (const task of tasks) {
+  for (const [taskIndex, task] of tasks.entries()) {
     const selected = selectRelevant(thread.messages, task.question);
-    for (const arm of ["whole-history", "selected"] as const) {
+    for (const arm of alternateArms(["whole-history", "selected"] as const, taskIndex)) {
       const messages = arm === "whole-history" ? thread.messages : selected;
       const prompt = `Question: ${task.question}\n\nThread:\n\n${formatMessages(messages)}`;
       const result = await runPi({
@@ -249,8 +293,9 @@ async function main(): Promise<void> {
         error: result.error,
         retries: result.retries,
       };
-      records.push(record);
-      writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+      const safeRecord = redactDeep(record, REDACTIONS);
+      records.push(safeRecord);
+      writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(safeRecord, null, 2)}\n`, "utf8");
       console.error(
         `${runId}: messages=${messages.length} tokens=${result.usage.totalTokens} iters=${result.iterations} wall=${result.wallMs}ms retries=${result.retries} success=${scored.success} rubric=${scored.rubric}${result.error ? ` error=${result.error}` : ""}`,
       );
@@ -259,38 +304,37 @@ async function main(): Promise<void> {
   }
 
   const summary = summarize(records);
-  writeFileSync(
-    RESULTS_FILE,
-    `${JSON.stringify(
-      {
-        startedAt,
-        finishedAt: new Date().toISOString(),
-        conditions: {
-          provider: PROVIDER,
-          model: MODEL,
-          thinking: THINKING,
-          pi: "1.12.0",
-          bun: Bun.version,
-          corpus: {
-            file: "research/context-volume/thread.json",
-            seed: thread.seed,
-            messages: thread.messages.length,
-            chars: JSON.stringify(thread).length,
-          },
-          wholeHistory: "all thread messages in the user prompt, no tools",
-          selected:
-            "deterministic keyword-overlap selection of at most 6 messages using queryTokens/selectRelevant in run.ts, no LLM call in the selection step",
-          scoring: "deterministic keyword checks in research/context-volume/run.ts",
+  const results = redactDeep(
+    {
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      conditions: {
+        provider: PROVIDER,
+        model: MODEL,
+        thinking: THINKING,
+        pi: "1.12.0",
+        bun: Bun.version,
+        corpus: {
+          file: "research/context-volume/thread.json",
+          seed: thread.seed,
+          messages: thread.messages.length,
+          chars: JSON.stringify(thread).length,
+          fileBytes: Buffer.byteLength(readFileSync(THREAD_FILE, "utf8")),
         },
-        preflight,
-        runs: records,
-        summary,
+        armOrder:
+          "alternates whole-history and selected across tasks; recorded run used fixed order whole-history then selected",
+        wholeHistory: "all thread messages in the user prompt, no tools",
+        selected:
+          "deterministic keyword-overlap selection of at most 6 messages using queryTokens/selectRelevant in run.ts, no LLM call in the selection step",
+        scoring: "deterministic keyword checks in research/context-volume/run.ts",
       },
-      null,
-      2,
-    )}\n`,
-    "utf8",
+      preflight,
+      runs: records,
+      summary,
+    },
+    REDACTIONS,
   );
+  writeFileSync(RESULTS_FILE, `${JSON.stringify(results, null, 2)}\n`, "utf8");
   console.error(JSON.stringify({ preflight, summary }, null, 2));
 }
 

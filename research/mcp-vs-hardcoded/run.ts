@@ -16,21 +16,30 @@ import {
 } from "./common";
 import {
   MODEL,
+  PI_BIN,
   PROVIDER,
   THINKING,
+  alternateArms,
   emptyUsage,
+  redactDeep,
   roundUsage,
   runPi,
+  type PathReplacement,
   type Usage,
 } from "../lib/runner";
 
 console.log = (...args: unknown[]) => console.error(...args);
 
 const ROOT = resolve(import.meta.dir, "../..");
-const SANDBOX = join(ROOT, "packages", ".research-sandbox-55");
 const TEMP = join(tmpdir(), "atlas-research-mcp");
+const SANDBOX = join(TEMP, "sandbox");
 const RAW_DIR = join(import.meta.dir, "raw");
 const RESULTS_FILE = join(import.meta.dir, "results.json");
+const REDACTIONS: PathReplacement[] = [
+  { path: ROOT, label: "<REPO>" },
+  { path: SANDBOX, label: "<WORK>" },
+  { path: TEMP, label: "<TEMP>" },
+];
 const OPENCODE_BASE_URL = "https://opencode.ai/inference/go/openai/v1";
 
 type Arm = "hardcoded" | "plugin" | "mcp";
@@ -41,7 +50,7 @@ type RunRecord = {
   arm: Arm;
   model: string;
   provider: string;
-  thinking: string;
+  thinking: string | null;
   prompt: string;
   usage: Usage;
   iterations: number;
@@ -69,7 +78,7 @@ function truncate(text: string, limit = 2000): string {
 
 function providerApiKey(): string {
   const result = Bun.spawnSync(
-    ["pi", "auth", "print-api-key", "--provider", "opencode-go", "--model", "deepseek-v4.1-flash"],
+    [PI_BIN, "auth", "print-api-key", "--provider", PROVIDER, "--model", MODEL],
     { stdout: "pipe", stderr: "pipe" },
   );
   if (result.exitCode !== 0) throw new Error("pi auth print-api-key failed");
@@ -78,9 +87,9 @@ function providerApiKey(): string {
 
 async function runHardcoded(taskId: string): Promise<RunRecord> {
   const task = tasks.find((candidate) => candidate.id === taskId)!;
-  const launchedAt = performance.now();
-  const db = await createSeededDatabase(taskId);
   const apiKey = providerApiKey();
+  const db = await createSeededDatabase(taskId);
+  const launchedAt = performance.now();
   const provider = createProvider({
     AI_PROVIDER: "openai",
     AI_MODEL: MODEL,
@@ -102,6 +111,7 @@ async function runHardcoded(taskId: string): Promise<RunRecord> {
         const decoder = new TextDecoder();
         let buffer = "";
         const reader = sniff.getReader();
+        let responseUsage: Record<string, unknown> | undefined;
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -119,30 +129,38 @@ async function runHardcoded(taskId: string): Promise<RunRecord> {
               continue;
             }
             const raw = chunk.usage as Record<string, unknown> | undefined;
-            if (!raw) continue;
-            const prompt = typeof raw.prompt_tokens === "number" ? raw.prompt_tokens : 0;
-            const promptDetails = (raw.prompt_tokens_details ?? {}) as Record<string, unknown>;
-            const cached = typeof promptDetails.cached_tokens === "number" ? promptDetails.cached_tokens : 0;
-            const completion = typeof raw.completion_tokens === "number" ? raw.completion_tokens : 0;
-            const completionDetails = (raw.completion_tokens_details ?? {}) as Record<string, unknown>;
-            const opencode = (raw.opencode ?? {}) as Record<string, unknown>;
-            usage.input += Math.max(0, prompt - cached);
-            usage.cacheRead += cached;
-            usage.output += completion;
-            usage.reasoning +=
-              typeof completionDetails.reasoning_tokens === "number"
-                ? completionDetails.reasoning_tokens
-                : 0;
-            usage.totalTokens +=
-              typeof raw.total_tokens === "number" ? raw.total_tokens : prompt + completion;
-            usage.costTotal +=
-              typeof opencode.list_cost === "number"
-                ? opencode.list_cost
-                : typeof raw.cost === "number"
-                  ? raw.cost
-                  : 0;
+            if (raw) responseUsage = raw;
           }
         }
+        if (!responseUsage) return;
+        const prompt = typeof responseUsage.prompt_tokens === "number" ? responseUsage.prompt_tokens : 0;
+        const promptDetails = (responseUsage.prompt_tokens_details ?? {}) as Record<string, unknown>;
+        const cached =
+          typeof promptDetails.cached_tokens === "number" ? promptDetails.cached_tokens : 0;
+        const completion =
+          typeof responseUsage.completion_tokens === "number" ? responseUsage.completion_tokens : 0;
+        const completionDetails = (responseUsage.completion_tokens_details ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const opencode = (responseUsage.opencode ?? {}) as Record<string, unknown>;
+        usage.input += Math.max(0, prompt - cached);
+        usage.cacheRead += cached;
+        usage.output += completion;
+        usage.reasoning +=
+          typeof completionDetails.reasoning_tokens === "number"
+            ? completionDetails.reasoning_tokens
+            : 0;
+        usage.totalTokens +=
+          typeof responseUsage.total_tokens === "number"
+            ? responseUsage.total_tokens
+            : prompt + completion;
+        usage.costTotal +=
+          typeof opencode.list_cost === "number"
+            ? opencode.list_cost
+            : typeof responseUsage.cost === "number"
+              ? responseUsage.cost
+              : 0;
       })(),
     );
     const headers = new Headers(response.headers);
@@ -200,7 +218,7 @@ async function runHardcoded(taskId: string): Promise<RunRecord> {
     arm: "hardcoded",
     model: MODEL,
     provider: PROVIDER,
-    thinking: THINKING,
+    thinking: null,
     prompt: task.prompt,
     usage: roundUsage(usage),
     iterations,
@@ -385,56 +403,69 @@ function lineCount(path: string): number {
 
 async function main(): Promise<void> {
   const startedAt = new Date().toISOString();
-  rmSync(RAW_DIR, { recursive: true, force: true });
-  mkdirSync(RAW_DIR, { recursive: true });
-  mkdirSync(TEMP, { recursive: true });
-  const records: RunRecord[] = [];
-  for (const task of tasks) {
-    for (const arm of ["hardcoded", "plugin", "mcp"] as Arm[]) {
-      const record =
-        arm === "hardcoded"
-          ? await runHardcoded(task.id)
-          : arm === "plugin"
-            ? await runPlugin(task.id)
-            : await runMcp(task.id);
-      records.push(record);
-      writeFileSync(join(RAW_DIR, `${record.runId}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");
-      console.error(
-        `${record.runId}: tokens=${record.usage.totalTokens} iters=${record.iterations} wall=${record.wallMs}ms retries=${record.retries} success=${record.success} rubric=${record.rubric}${record.error ? ` error=${record.error}` : ""}`,
-      );
-      await new Promise((resolveSleep) => setTimeout(resolveSleep, 2500));
+  try {
+    rmSync(RAW_DIR, { recursive: true, force: true });
+    mkdirSync(RAW_DIR, { recursive: true });
+    mkdirSync(TEMP, { recursive: true });
+    const records: RunRecord[] = [];
+    for (const [taskIndex, task] of tasks.entries()) {
+      for (const arm of alternateArms(["hardcoded", "plugin", "mcp"] as const, taskIndex)) {
+        const record: RunRecord =
+          arm === "hardcoded"
+            ? await runHardcoded(task.id)
+            : arm === "plugin"
+              ? await runPlugin(task.id)
+              : await runMcp(task.id);
+        const safeRecord = redactDeep(record, REDACTIONS);
+        records.push(safeRecord);
+        writeFileSync(
+          join(RAW_DIR, `${safeRecord.runId}.json`),
+          `${JSON.stringify(safeRecord, null, 2)}\n`,
+          "utf8",
+        );
+        console.error(
+          `${safeRecord.runId}: tokens=${safeRecord.usage.totalTokens} iters=${safeRecord.iterations} wall=${safeRecord.wallMs}ms retries=${safeRecord.retries} success=${safeRecord.success} rubric=${safeRecord.rubric}${safeRecord.error ? ` error=${safeRecord.error}` : ""}`,
+        );
+        await new Promise((resolveSleep) => setTimeout(resolveSleep, 2500));
+      }
     }
+    const secondClient = await checkRawMcpClient();
+    const results = redactDeep(
+      {
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        conditions: {
+          provider: PROVIDER,
+          model: MODEL,
+          thinking: THINKING,
+          hardcodedThinking: "not sent; ProviderConfig has no thinking option",
+          armOrder: "alternates hardcoded, plugin and mcp across tasks; recorded run used fixed order hardcoded then plugin then mcp",
+          pi: "1.12.0",
+          bun: Bun.version,
+          hardcoded: "packages/api runToolLoop + createChatTools with @atlas/ai openai-compatible adapter",
+          plugin: "pi extension wrapping createChatTools",
+          mcp: "stdio MCP server wrapping createChatTools, pi built-in MCP client with direct exposure",
+        },
+        setupCost: {
+          hardcodedProductToolsFile: "packages/api/src/chat/tools.ts",
+          hardcodedProductToolsLines: lineCount(join(ROOT, "packages/api/src/chat/tools.ts")),
+          pluginAdapterLines: lineCount(join(import.meta.dir, "plugin-ext.ts")),
+          mcpServerLines: lineCount(join(import.meta.dir, "mcp-server.ts")),
+          mcpClientConfigLines: 16,
+          sharedHelperLines: lineCount(join(import.meta.dir, "common.ts")),
+        },
+        secondClient,
+        runs: records,
+        summary: summarize(records),
+      },
+      REDACTIONS,
+    );
+    writeFileSync(RESULTS_FILE, `${JSON.stringify(results, null, 2)}\n`, "utf8");
+    console.error(JSON.stringify({ summary: results.summary, setupCost: results.setupCost, secondClient }, null, 2));
+  } finally {
+    rmSync(SANDBOX, { recursive: true, force: true });
+    rmSync(TEMP, { recursive: true, force: true });
   }
-  const secondClient = await checkRawMcpClient();
-  const results = {
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    conditions: {
-      provider: PROVIDER,
-      model: MODEL,
-      thinking: THINKING,
-      pi: "1.12.0",
-      bun: Bun.version,
-      hardcoded: "packages/api runToolLoop + createChatTools with @atlas/ai openai-compatible adapter",
-      plugin: "pi extension wrapping createChatTools",
-      mcp: "stdio MCP server wrapping createChatTools, pi built-in MCP client with direct exposure",
-    },
-    setupCost: {
-      hardcodedProductToolsFile: "packages/api/src/chat/tools.ts",
-      hardcodedProductToolsLines: lineCount(join(ROOT, "packages/api/src/chat/tools.ts")),
-      pluginAdapterLines: lineCount(join(import.meta.dir, "plugin-ext.ts")),
-      mcpServerLines: lineCount(join(import.meta.dir, "mcp-server.ts")),
-      mcpClientConfigLines: 16,
-      sharedHelperLines: lineCount(join(import.meta.dir, "common.ts")),
-    },
-    secondClient,
-    runs: records,
-    summary: summarize(records),
-  };
-  writeFileSync(RESULTS_FILE, `${JSON.stringify(results, null, 2)}\n`, "utf8");
-  console.error(JSON.stringify({ summary: results.summary, setupCost: results.setupCost, secondClient }, null, 2));
-  rmSync(SANDBOX, { recursive: true, force: true });
-  rmSync(TEMP, { recursive: true, force: true });
 }
 
 function summarize(records: RunRecord[]) {
