@@ -1,4 +1,5 @@
 import type { Database } from "@atlas/db";
+import { calendarErrorMessage } from "@atlas/api/calendar/connector";
 import { syncDueCalendarAccounts } from "@atlas/api/calendar/sync";
 
 /**
@@ -17,7 +18,7 @@ export function startCalendarSync(
     try {
       await sync(db, key);
     } catch (error) {
-      console.error("Calendar sync tick failed:", error);
+      console.error("Calendar sync tick failed:", calendarErrorMessage(error));
     } finally {
       running = false;
     }

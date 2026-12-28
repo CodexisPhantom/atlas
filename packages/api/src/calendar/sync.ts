@@ -11,15 +11,16 @@ import { and, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
 import { withCalendarAccount } from "./accounts";
-import type {
-  CalDavAttendee,
-  CalDavCalendar,
-  CalDavConnectionConfig,
-  CalDavConnector,
-  CalDavEvent,
-  CalendarDateRange,
-  CreatedCalDavEvent,
-  NewCalDavEvent,
+import {
+  calendarErrorMessage,
+  type CalDavAttendee,
+  type CalDavCalendar,
+  type CalDavConnectionConfig,
+  type CalDavConnector,
+  type CalDavEvent,
+  type CalendarDateRange,
+  type CreatedCalDavEvent,
+  type NewCalDavEvent,
 } from "./connector";
 
 type Open = (config: CalDavConnectionConfig) => Promise<CalDavConnector>;
@@ -73,7 +74,15 @@ const externalIdOf = (event: CalDavEvent): string =>
   event.recurrenceId ? `${event.uid}#${event.recurrenceId}` : event.uid;
 
 const supportsEvents = (calendar: CalDavCalendar): boolean =>
-  calendar.supportedComponents.length === 0 || calendar.supportedComponents.includes("VEVENT");
+  calendar.supportedComponents.length === 0 ||
+  calendar.supportedComponents.some((component) => component.trim().toUpperCase() === "VEVENT");
+
+const overlaps = (start: Date, end: Date, range: CalendarDateRange): boolean => {
+  if (end.getTime() <= start.getTime()) {
+    return start.getTime() >= range.start.getTime() && start.getTime() < range.end.getTime();
+  }
+  return end.getTime() > range.start.getTime() && start.getTime() < range.end.getTime();
+};
 
 async function syncCalendars(
   db: Database,
@@ -85,6 +94,9 @@ async function syncCalendars(
     .select()
     .from(calCalendars)
     .where(eq(calCalendars.accountId, accountId));
+  if (calendars.length === 0 && existing.length > 0) {
+    throw new Error("CalDAV server returned no calendars; keeping the existing calendar mirror");
+  }
   const incomingHrefs = new Set(calendars.map((calendar) => calendar.href));
 
   for (const calendar of calendars) {
@@ -210,8 +222,28 @@ async function writeEvent(
   const values = eventValues(accountId, calendarId, externalId, incoming);
 
   if (!existing) {
-    const [inserted] = await db.insert(calEvents).values(values).returning({ id: calEvents.id });
-    await replaceAttendees(db, inserted!.id, incoming.attendees);
+    const [upserted] = await db
+      .insert(calEvents)
+      .values(values)
+      .onConflictDoUpdate({
+        target: [calEvents.calendarId, calEvents.externalId],
+        set: {
+          uid: excluded(calEvents.uid),
+          recurrenceId: excluded(calEvents.recurrenceId),
+          resourceHref: excluded(calEvents.resourceHref),
+          summary: excluded(calEvents.summary),
+          description: excluded(calEvents.description),
+          location: excluded(calEvents.location),
+          status: excluded(calEvents.status),
+          start: excluded(calEvents.start),
+          end: excluded(calEvents.end),
+          allDay: excluded(calEvents.allDay),
+          recurring: excluded(calEvents.recurring),
+          organizer: excluded(calEvents.organizer),
+        },
+      })
+      .returning({ id: calEvents.id });
+    await replaceAttendees(db, upserted!.id, incoming.attendees);
     stats.inserted++;
     return true;
   }
@@ -239,6 +271,8 @@ async function syncEventsForCalendar(
   accountId: string,
   calendarId: string,
   incoming: CalDavEvent[],
+  range: CalendarDateRange,
+  preserveMissing: boolean,
   stats: CalendarSyncStats,
 ): Promise<boolean> {
   const existing = await db.select().from(calEvents).where(eq(calEvents.calendarId, calendarId));
@@ -261,36 +295,40 @@ async function syncEventsForCalendar(
     else attendeesByEvent.set(row.eventId, [row]);
   }
 
+  const deduped = new Map<string, CalDavEvent>();
+  for (const event of incoming) deduped.set(externalIdOf(event), event);
+
   const live = new Set<string>();
   let changed = false;
-  await db.transaction(async (tx) => {
-    for (const event of incoming) {
-      const externalId = externalIdOf(event);
-      live.add(externalId);
-      const row = existingByExternal.get(externalId);
-      const didChange = await writeEvent(
-        tx,
-        accountId,
-        calendarId,
-        event,
-        row,
-        row ? (attendeesByEvent.get(row.id) ?? []) : [],
-        stats,
+  for (const [externalId, event] of deduped) {
+    live.add(externalId);
+    const row = existingByExternal.get(externalId);
+    const didChange = await writeEvent(
+      db,
+      accountId,
+      calendarId,
+      event,
+      row,
+      row ? (attendeesByEvent.get(row.id) ?? []) : [],
+      stats,
+    );
+    changed = changed || didChange;
+  }
+  const gone = preserveMissing
+    ? []
+    : existing.filter(
+        (row) => !live.has(row.externalId) && overlaps(row.start, row.end, range),
       );
-      changed = changed || didChange;
-    }
-    const gone = existing.filter((row) => !live.has(row.externalId));
-    if (gone.length > 0) {
-      await tx.delete(calEvents).where(
-        inArray(
-          calEvents.id,
-          gone.map((row) => row.id),
-        ),
-      );
-      stats.deleted += gone.length;
-      changed = true;
-    }
-  });
+  if (gone.length > 0) {
+    await db.delete(calEvents).where(
+      inArray(
+        calEvents.id,
+        gone.map((row) => row.id),
+      ),
+    );
+    stats.deleted += gone.length;
+    changed = true;
+  }
   return changed;
 }
 
@@ -330,29 +368,46 @@ export async function syncCalendarAccount(
 ): Promise<CalendarSyncStats> {
   const now = options.now ?? new Date();
   const range = options.range ?? calendarSyncWindow(now);
-  const { result } = await withCalendarAccount(
-    db,
-    key,
-    id,
-    userId,
-    async (connector) => {
-      const stats: CalendarSyncStats = { calendars: 0, inserted: 0, updated: 0, deleted: 0 };
-      const calendars = await connector.listCalendars();
-      const calendarIds = await syncCalendars(db, id, calendars, stats);
-      for (const calendar of calendars) {
-        if (!supportsEvents(calendar)) continue;
-        const calendarId = calendarIds.get(calendar.href);
-        if (!calendarId) continue;
-        const events = await connector.fetchEvents(calendar.href, range);
-        const changed = await syncEventsForCalendar(db, id, calendarId, events, stats);
-        await writeSyncState(db, id, calendarId, now, changed);
-        stats.calendars++;
-      }
-      return stats;
-    },
-    open,
-  );
-  return result;
+  const outcome = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`calendar_account:${id}`}))`);
+    try {
+      const { result } = await withCalendarAccount(
+        tx,
+        key,
+        id,
+        userId,
+        async (connector) => {
+          const stats: CalendarSyncStats = { calendars: 0, inserted: 0, updated: 0, deleted: 0 };
+          const calendars = await connector.listCalendars();
+          const calendarIds = await syncCalendars(tx, id, calendars, stats);
+          for (const calendar of calendars) {
+            if (!supportsEvents(calendar)) continue;
+            const calendarId = calendarIds.get(calendar.href);
+            if (!calendarId) continue;
+            const { events, failedResources } = await connector.fetchEvents(calendar.href, range);
+            const changed = await syncEventsForCalendar(
+              tx,
+              id,
+              calendarId,
+              events,
+              range,
+              failedResources > 0,
+              stats,
+            );
+            await writeSyncState(tx, id, calendarId, now, changed);
+            stats.calendars++;
+          }
+          return stats;
+        },
+        open,
+      );
+      return { ok: true as const, stats: result };
+    } catch (error) {
+      return { ok: false as const, error };
+    }
+  });
+  if (!outcome.ok) throw outcome.error;
+  return outcome.stats;
 }
 
 /**
@@ -368,23 +423,39 @@ export async function createCalendarEvent(
   input: NewCalDavEvent,
   open?: Open,
 ): Promise<CreatedCalDavEvent> {
-  const [calendar] = await db
-    .select({ id: calCalendars.id, href: calCalendars.href })
-    .from(calCalendars)
-    .where(and(eq(calCalendars.id, calendarId), eq(calCalendars.accountId, accountId)));
-  if (!calendar) throw new CalendarNotFoundError();
+  const outcome = await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`calendar_account:${accountId}`}))`,
+    );
+    const [calendar] = await tx
+      .select({ id: calCalendars.id, href: calCalendars.href })
+      .from(calCalendars)
+      .innerJoin(calAccounts, eq(calCalendars.accountId, calAccounts.id))
+      .where(
+        and(
+          eq(calCalendars.id, calendarId),
+          eq(calCalendars.accountId, accountId),
+          eq(calAccounts.userId, userId),
+        ),
+      );
+    if (!calendar) throw new CalendarNotFoundError();
 
-  const { result } = await withCalendarAccount(
-    db,
-    key,
-    accountId,
-    userId,
-    (connector) => connector.createEvent(calendar.href, input),
-    open,
-  );
+    let created: CreatedCalDavEvent;
+    try {
+      const { result } = await withCalendarAccount(
+        tx,
+        key,
+        accountId,
+        userId,
+        (connector) => connector.createEvent(calendar.href, input),
+        open,
+      );
+      created = result;
+    } catch (error) {
+      return { ok: false as const, error };
+    }
 
-  await db.transaction(async (tx) => {
-    const externalId = externalIdOf(result.event);
+    const externalId = externalIdOf(created.event);
     const [existing] = await tx
       .select()
       .from(calEvents)
@@ -393,10 +464,12 @@ export async function createCalendarEvent(
       ? await tx.select().from(calEventAttendees).where(eq(calEventAttendees.eventId, existing.id))
       : [];
     const stats: CalendarSyncStats = { calendars: 0, inserted: 0, updated: 0, deleted: 0 };
-    await writeEvent(tx, accountId, calendarId, result.event, existing, attendeeRows, stats);
+    await writeEvent(tx, accountId, calendarId, created.event, existing, attendeeRows, stats);
     await writeSyncState(tx, accountId, calendarId, new Date(), true);
+    return { ok: true as const, result: created };
   });
-  return result;
+  if (!outcome.ok) throw outcome.error;
+  return outcome.result;
 }
 
 /** The scheduler tick: syncs every enabled account not waiting for re-auth and due for retry. */
@@ -426,7 +499,7 @@ export async function syncDueCalendarAccounts(
     } catch (error) {
       results.push({
         accountId: account.id,
-        error: error instanceof Error ? error.message : String(error),
+        error: calendarErrorMessage(error),
       });
     }
   }
