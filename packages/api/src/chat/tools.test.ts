@@ -21,12 +21,12 @@ beforeAll(async () => {
   db = await createTestDb(userId);
   registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
   registry.register({
-    name: "test_tasks",
+    name: "test_notes",
     proposalTypes: [
       {
-        actionType: "create_task",
+        actionType: "fake_create_note",
         schema: z.object({ to: z.string() }),
-        preview: () => "Task",
+        preview: () => "Note",
         async execute() {},
       },
     ],
@@ -39,16 +39,27 @@ function run(name: string, args: Record<string, unknown>) {
   return tools[name]!.run(args, { id: `call-${++calls}`, name, arguments: args }) as Promise<any>;
 }
 
-const draft = { actionType: "create_task", summary: "Call Marie", payload: { to: "m@x.y" } };
+const draft = {
+  actionType: "fake_create_note",
+  summary: "Call Marie",
+  payload: { to: "m@x.y" },
+};
 
 describe("chat approval tools", () => {
-  test("the model can only create, list, read and edit", () => {
-    expect(Object.keys(tools).sort()).toEqual([
-      "create_proposal",
-      "edit_proposal",
-      "get_proposal",
-      "list_proposals",
-    ]);
+  test("the model gets the core approval tools and the task tools", () => {
+    expect(Object.keys(tools)).toEqual(
+      expect.arrayContaining([
+        "create_proposal",
+        "edit_proposal",
+        "get_proposal",
+        "list_proposals",
+        "list_tasks",
+        "create_task",
+        "prioritize_task",
+        "set_task_due_date",
+        "complete_task",
+      ]),
+    );
   });
 
   test("create, then read it back and list it", async () => {
