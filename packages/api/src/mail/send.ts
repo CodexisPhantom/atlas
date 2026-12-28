@@ -61,7 +61,14 @@ function sendEmailExecutor(
   open?: (config: MailConnectionConfig) => Promise<MailConnector>,
 ): Executor {
   return async (payload, proposal) => {
-    const parsed = sendEmail.safeParse(payload);
+    // Proposals filed without going through the chat tools may name no account yet.
+    let complete = payload;
+    if (!payload.accountId) {
+      const prepared = await prepareEmail(db, proposal.userId, payload);
+      if ("error" in prepared) throw new Error(prepared.error);
+      complete = prepared.payload;
+    }
+    const parsed = sendEmail.safeParse(complete);
     if (!parsed.success) {
       const { path, message } = parsed.error.issues[0]!;
       throw new Error(`Invalid email proposal: ${path.join(".")} ${message}`);
