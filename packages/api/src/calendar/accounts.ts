@@ -85,6 +85,28 @@ async function update(
   return account;
 }
 
+/** Updates the session outcome only while the password of that session is still current. */
+async function updateSessionOutcome(
+  db: Database,
+  id: string,
+  userId: string,
+  passwordEncrypted: string,
+  values: Partial<typeof calAccounts.$inferInsert>,
+): Promise<CalendarAccount | undefined> {
+  const [account] = await db
+    .update(calAccounts)
+    .set(values)
+    .where(
+      and(
+        eq(calAccounts.id, id),
+        eq(calAccounts.userId, userId),
+        eq(calAccounts.passwordEncrypted, passwordEncrypted),
+      ),
+    )
+    .returning(publicColumns);
+  return account;
+}
+
 /** Re-auth: replaces the app password and clears the failure state. */
 export function setCalendarPassword(
   db: Database,
@@ -162,7 +184,7 @@ export async function withCalendarAccount<T>(
   } catch (error) {
     const auth = isCalDavAuthError(error);
     const failureCount = row.failureCount + 1;
-    await update(db, id, userId, {
+    await updateSessionOutcome(db, id, userId, row.passwordEncrypted, {
       status: auth ? "auth_failed" : "error",
       lastError: calendarErrorMessage(error),
       failureCount,
@@ -171,13 +193,22 @@ export async function withCalendarAccount<T>(
     throw error;
   }
 
-  const account = await update(db, id, userId, {
+  const updated = await updateSessionOutcome(db, id, userId, row.passwordEncrypted, {
     status: "ok",
     lastError: null,
     failureCount: 0,
     nextRetryAt: null,
     lastSuccessAt: new Date(),
   });
+  const account =
+    updated ??
+    (
+      await db
+        .select(publicColumns)
+        .from(calAccounts)
+        .where(and(eq(calAccounts.id, id), eq(calAccounts.userId, userId)))
+    )[0];
+  if (!account) throw new CalendarAccountNotFoundError();
   return { account, result };
 }
 

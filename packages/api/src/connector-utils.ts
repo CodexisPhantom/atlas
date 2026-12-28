@@ -12,5 +12,5 @@ export function backoffDelay(failureCount: number): number {
  */
 export function normalizeAppPassword(password: string): string {
   const trimmed = password.trim();
-  return /^(\S{4} ){3}\S{4}$/.test(trimmed) ? trimmed.replaceAll(" ", "") : password;
+  return /^(\S{4} ){3}\S{4}$/.test(trimmed) ? trimmed.replaceAll(" ", "") : trimmed;
 }

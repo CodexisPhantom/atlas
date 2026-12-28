@@ -170,3 +170,48 @@ describe("calendar accounts", () => {
     expect(account.lastError).toContain("authentication failed");
   });
 });
+
+
+describe("calendar account session races and password trimming", () => {
+  test("trims leading and trailing whitespace from non-grouped app passwords", async () => {
+    const account = await createCalendarAccount(db, key, {
+      userId,
+      provider: "infomaniak",
+      email: "trim@ik.me",
+      username: "AB12345",
+      password: "  plain-password  ",
+    });
+    const { open, opened } = fakeOpen();
+    await checkCalendarAccount(db, key, account.id, userId, open);
+    expect(opened[0]!.auth.password).toBe("plain-password");
+  });
+
+  test("an old in-flight failure does not overwrite a newer re-auth state", async () => {
+    const account = await add();
+    let signalStarted = () => {};
+    let release = () => {};
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const open = async (_config: CalDavConnectionConfig): Promise<CalDavConnector> => {
+      signalStarted();
+      await gate;
+      throw new CalDavHttpError(401, "Unauthorized", "Invalid credentials");
+    };
+    const pending = checkCalendarAccount(db, key, account.id, userId, open);
+    await started;
+    const reauthed = await setCalendarPassword(db, key, account.id, userId, "new-password-2");
+    expect(reauthed).toMatchObject({ status: "pending", lastError: null, failureCount: 0 });
+
+    release();
+    const result = await pending;
+    expect(result.account).toMatchObject({ status: "pending", lastError: null, failureCount: 0 });
+    const [row] = await db.select().from(calAccounts).where(eq(calAccounts.id, account.id));
+    expect(row!.status).toBe("pending");
+    expect(row!.lastError).toBeNull();
+    expect(row!.failureCount).toBe(0);
+  });
+});
