@@ -206,6 +206,7 @@ export async function decide(
     auditProposal(action, current, by, { outcome: "failure", reason: error.message });
     throw error;
   }
+  const noteSummary = current.actionType === "create_note" || current.actionType === "link_note";
   const changes =
     decision.event === "edit"
       ? auditDiff(
@@ -214,6 +215,7 @@ export async function decide(
           {
             redactPaths: [
               ...(auditRedactPreset.paths ?? []),
+              ...(noteSummary ? ["summary"] : []),
               "payload.text",
               "payload.html",
               "payload.content",

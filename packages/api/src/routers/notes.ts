@@ -3,6 +3,8 @@ import { z } from "zod";
 import { protectedProcedure } from "../index";
 import { listNotes, searchNotes } from "../notes/service";
 
+const linkFilter = z.string().trim().min(1).optional();
+
 export const notesRouter = {
   /** Full-text search over the caller's notes, best match first. */
   search: protectedProcedure
@@ -21,9 +23,9 @@ export const notesRouter = {
     .input(
       z
         .object({
-          messageId: z.string().optional(),
-          eventId: z.string().optional(),
-          contactId: z.string().optional(),
+          messageId: linkFilter,
+          eventId: linkFilter,
+          contactId: linkFilter,
           limit: z.number().int().min(1).max(100).default(50),
         })
         .optional(),
