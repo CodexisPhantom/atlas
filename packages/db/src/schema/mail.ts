@@ -13,8 +13,8 @@ import {
 import { sql } from "drizzle-orm";
 
 import { user } from "./auth";
+import { tsvector } from "./columns";
 
-const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 /** pgvector column without a fixed dimension, so the embedding model can change. Sent as `[1,2,3]`. */
 const vector = customType<{ data: number[]; driverData: string }>({
   dataType: () => "vector",
@@ -127,7 +127,10 @@ export const mailThreads = pgTable(
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
-  (table) => [unique("mail_threads_account_external_uq").on(table.accountId, table.externalId)],
+  (table) => [
+    unique("mail_threads_account_external_uq").on(table.accountId, table.externalId),
+    index("mail_threads_account_lastMessageAt_idx").on(table.accountId, table.lastMessageAt),
+  ],
 );
 
 export type MailParty = { name?: string; address?: string };
@@ -171,6 +174,16 @@ export const mailMessages = pgTable(
     bodyText: text("body_text"),
     /** First ~200 characters of `bodyText`, whitespace collapsed. */
     snippet: text("snippet"),
+    /** Normalized participant addresses from From, To and Cc, sorted and deduplicated. */
+    participants: text("participants")
+      .array()
+      .generatedAlwaysAs(
+        sql`atlas_mail_participants(coalesce("from", '[]'::jsonb) || coalesce("to", '[]'::jsonb) || coalesce("cc", '[]'::jsonb))`,
+      ),
+    /** Latest display name per normalized participant address on this message. */
+    participantNames: jsonb("participant_names").generatedAlwaysAs(
+      sql`atlas_mail_participant_names(coalesce("from", '[]'::jsonb) || coalesce("to", '[]'::jsonb) || coalesce("cc", '[]'::jsonb))`,
+    ),
     /** Full-text index of subject (weight A) and body (B). `simple` config: mail mixes languages. */
     search: tsvector("search").generatedAlwaysAs(
       sql`setweight(to_tsvector('simple', coalesce(subject, '')), 'A') || setweight(to_tsvector('simple', coalesce(body_text, '')), 'B')`,
@@ -189,6 +202,7 @@ export const mailMessages = pgTable(
     unique("mail_messages_account_external_uq").on(table.accountId, table.externalId),
     index("mail_messages_threadId_idx").on(table.threadId),
     index("mail_messages_account_folder_idx").on(table.accountId, table.folder),
+    index("mail_messages_participants_idx").using("gin", table.participants),
     index("mail_messages_search_idx").using("gin", table.search),
   ],
 );
