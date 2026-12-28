@@ -105,8 +105,7 @@ function maybeExit(): void {
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => {
   buffer += chunk;
-  let end: number;
-  while ((end = buffer.indexOf("\n")) >= 0) {
+  for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
     const line = buffer.slice(0, end).trim();
     buffer = buffer.slice(end + 1);
     if (!line) continue;

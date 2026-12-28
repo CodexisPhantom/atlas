@@ -3,7 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { MODEL, PROVIDER, THINKING, emptyUsage, runPi, type Usage } from "../lib/runner";
+import {
+  MODEL,
+  PI_BIN,
+  PROVIDER,
+  THINKING,
+  alternateArms,
+  emptyUsage,
+  redactDeep,
+  runPi,
+  type PathReplacement,
+  type Usage,
+} from "../lib/runner";
 
 console.log = (...args: unknown[]) => console.error(...args);
 
@@ -11,7 +22,11 @@ const WORK = join(tmpdir(), "atlas-research-subagent");
 const RAW_DIR = join(import.meta.dir, "raw");
 const RESULTS_FILE = join(import.meta.dir, "results.json");
 const DELEGATE_EXT = join(import.meta.dir, "delegate-ext.ts");
-const PI_BIN = Bun.which("pi") ?? Bun.which("pi.exe") ?? "pi";
+const ROOT = join(import.meta.dir, "..", "..");
+const REDACTIONS: PathReplacement[] = [
+  { path: ROOT, label: "<REPO>" },
+  { path: WORK, label: "<WORK>" },
+];
 
 type Scenario = "independent" | "shared-file";
 type Arm = "direct" | "delegated";
@@ -19,6 +34,8 @@ type Arm = "direct" | "delegated";
 type Variant = {
   id: string;
   scenario: Scenario;
+  task2File: string;
+  task2Function: string;
   files: Record<string, string>;
   specs: string;
   prompt: string;
@@ -55,12 +72,13 @@ function call(fn: unknown, args: unknown[]): { ok: boolean; value?: unknown; err
   }
 }
 
-function throwsRangeError(fn: unknown, args: unknown[]): boolean {
+function throwsRangeError(fn: unknown, args: unknown[], expectedMessage?: string): boolean {
   const result = call(fn, args);
   return (
     !result.ok &&
     result.error instanceof Error &&
-    result.error.name === "RangeError"
+    result.error.name === "RangeError" &&
+    (expectedMessage === undefined || result.error.message === expectedMessage)
   );
 }
 
@@ -78,6 +96,34 @@ function scoreFromChecks(checks: Record<string, boolean>, weight: number): Score
     rubric,
     checks,
     detail: `${passed}/${total} checks passed`,
+  };
+}
+
+function delegatedChecks(
+  variant: Variant,
+  result: { toolCalls: { name: string; arguments: unknown }[] },
+  children: ChildRecord[],
+): Record<string, boolean> {
+  const dispatchCalls = result.toolCalls.filter((callRecord) => callRecord.name === "delegate_task");
+  const task2Pattern = new RegExp(`\\b${variant.task2Function}\\b`);
+  const task2Edits = result.toolCalls.filter((callRecord) => {
+    if (callRecord.name !== "write" && callRecord.name !== "edit") return false;
+    const args = callRecord.arguments as { path?: unknown } | undefined;
+    const path = typeof args?.path === "string" ? args.path : "";
+    const writesFile =
+      variant.scenario === "independent" &&
+      (path === variant.task2File ||
+        path.endsWith(`/${variant.task2File}`) ||
+        path.endsWith(`\\${variant.task2File}`));
+    const writesFunction = task2Pattern.test(JSON.stringify(callRecord.arguments ?? {}));
+    return writesFile || writesFunction;
+  });
+  return {
+    delegated: dispatchCalls.length >= 1 && children.length >= 1,
+    childCompleted:
+      children.length >= 1 &&
+      children.every((child) => child.exitCode === 0 && child.error === null),
+    parentSkippedTask2: task2Edits.length === 0,
   };
 }
 
@@ -99,6 +145,8 @@ const variants: Variant[] = [
   {
     id: "independent-strings",
     scenario: "independent",
+    task2File: "src/b.ts",
+    task2Function: "initials",
     files: {
       "spec/a.md":
         "Implement `src/a.ts` exporting `slugify(input: string): string`.\n- Trim and lowercase the input.\n- Replace every run of characters outside a-z and 0-9 with a single hyphen.\n- Remove leading and trailing hyphens.\n- Return \"untitled\" when the result is empty.\n",
@@ -148,6 +196,8 @@ const variants: Variant[] = [
   {
     id: "independent-numbers",
     scenario: "independent",
+    task2File: "src/b.ts",
+    task2Function: "roundTo",
     files: {
       "spec/a.md":
         "Implement `src/a.ts` exporting `clamp(value: number, min: number, max: number): number`.\n- If min is greater than max, throw a RangeError.\n- Otherwise return the value limited to the min..max range.\n",
@@ -186,7 +236,8 @@ const variants: Variant[] = [
             equal(call(fn, [1.2345, 2]).value, 1.23) &&
             equal(call(fn, [2.5, 0]).value, 3) &&
             throwsRangeError(fn, [1, 11]) &&
-            throwsRangeError(fn, [1, 1.5]);
+            throwsRangeError(fn, [1, 1.5]) &&
+            throwsRangeError(fn, [1, -1]);
         } catch {
           checks.bRound = false;
         }
@@ -197,6 +248,8 @@ const variants: Variant[] = [
   {
     id: "independent-dates",
     scenario: "independent",
+    task2File: "src/b.ts",
+    task2Function: "daysBetween",
     files: {
       "spec/a.md":
         "Implement `src/a.ts` exporting `formatIsoDate(date: Date): string`.\n- If the date is invalid, throw a RangeError.\n- Otherwise return the UTC date as YYYY-MM-DD with zero padding.\n",
@@ -245,6 +298,8 @@ const variants: Variant[] = [
   {
     id: "shared-text",
     scenario: "shared-file",
+    task2File: "src/text.ts",
+    task2Function: "countWords",
     files: { "src/text.ts": sharedTextExisting },
     specs:
       "Edit `src/text.ts`. Keep `lowerFirst` unchanged and add both functions to the same file.\n\nTask 1: add `upperFirst(input: string): string`. Return \"\" for empty input, otherwise uppercase the first character and keep the rest unchanged.\n\nTask 2: add `countWords(input: string): number`. Trim the input; return 0 when empty, otherwise count whitespace-separated tokens.\n",
@@ -275,6 +330,8 @@ const variants: Variant[] = [
   {
     id: "shared-math",
     scenario: "shared-file",
+    task2File: "src/math.ts",
+    task2Function: "maxOf",
     files: { "src/math.ts": sharedMathExisting },
     specs:
       "Edit `src/math.ts`. Keep `product` unchanged and add both functions to the same file.\n\nTask 1: add `sumEven(nums: number[]): number`. Return the sum of all even numbers in the array, including zero and negative even numbers.\n\nTask 2: add `maxOf(nums: number[]): number`. Throw `RangeError(\"maxOf requires at least one number\")` when the array is empty, otherwise return the largest number.\n",
@@ -296,7 +353,9 @@ const variants: Variant[] = [
         checks.task1 =
           equal(call(mod.sumEven, [[1, 2, 4, 5]]).value, 6) &&
           equal(call(mod.sumEven, [[-2, 0, 3]]).value, -2);
-        checks.task2 = equal(call(mod.maxOf, [[-5, 2, 9]]).value, 9) && throwsRangeError(mod.maxOf, [[]]);
+        checks.task2 =
+          equal(call(mod.maxOf, [[-5, 2, 9]]).value, 9) &&
+          throwsRangeError(mod.maxOf, [[]], "maxOf requires at least one number");
       } catch {
         // partial exports fail the remaining checks
       }
@@ -306,6 +365,8 @@ const variants: Variant[] = [
   {
     id: "shared-list",
     scenario: "shared-file",
+    task2File: "src/list.ts",
+    task2Function: "chunk",
     files: { "src/list.ts": sharedListExisting },
     specs:
       "Edit `src/list.ts`. Keep `firstOr` unchanged and add both functions to the same file.\n\nTask 1: add `unique<T>(items: T[]): T[]`. Return a new array with duplicates removed, keeping the first occurrence of each value in order.\n\nTask 2: add `chunk<T>(items: T[], size: number): T[][]`. Throw `RangeError(\"size must be a positive integer\")` unless size is an integer above zero. Split the items into consecutive chunks of at most size elements; an empty input returns an empty array.\n",
@@ -328,7 +389,9 @@ const variants: Variant[] = [
         checks.task2 =
           equal(call(mod.chunk, [[1, 2, 3, 4, 5], 2]).value, [[1, 2], [3, 4], [5]]) &&
           equal(call(mod.chunk, [[], 3]).value, []) &&
-          throwsRangeError(mod.chunk, [[1, 2], 0]);
+          throwsRangeError(mod.chunk, [[1, 2], 0], "size must be a positive integer") &&
+          throwsRangeError(mod.chunk, [[1, 2], -1], "size must be a positive integer") &&
+          throwsRangeError(mod.chunk, [[1, 2], 1.5], "size must be a positive integer");
       } catch {
         // partial exports fail the remaining checks
       }
@@ -412,8 +475,8 @@ async function main(): Promise<void> {
   mkdirSync(RAW_DIR, { recursive: true });
   const records: RunRecord[] = [];
 
-  for (const variant of variants) {
-    for (const arm of ["direct", "delegated"] as Arm[]) {
+  for (const [variantIndex, variant] of variants.entries()) {
+    for (const arm of alternateArms(["direct", "delegated"] as const, variantIndex)) {
       resetWork({ ...variant.files, "SPEC.md": variant.specs });
       const logDir = mkdtempSync(join(tmpdir(), "atlas-subagent-logs-"));
       const prompt = arm === "direct" ? variant.prompt : variant.delegatedPrompt;
@@ -433,7 +496,11 @@ async function main(): Promise<void> {
       addTotal(usage, parentUsage);
       addTotal(usage, childUsage);
       const childIterations = children.reduce((total, child) => total + child.iterations, 0);
-      const scored = await variant.score(WORK, Date.now());
+      let scored = await variant.score(WORK, Date.now());
+      if (arm === "delegated") {
+        const mergedChecks = { ...scored.checks, ...delegatedChecks(variant, result, children) };
+        scored = { ...scoreFromChecks(mergedChecks, 1), detail: scored.detail };
+      }
       const runId = `${variant.id}-${arm}`;
       const record: RunRecord = {
         runId,
@@ -477,8 +544,9 @@ async function main(): Promise<void> {
         error: result.error,
         retries: result.retries + children.reduce((total, child) => total + child.retries, 0),
       };
-      records.push(record);
-      writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+      const safeRecord = redactDeep(record, REDACTIONS);
+      records.push(safeRecord);
+      writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(safeRecord, null, 2)}\n`, "utf8");
       console.error(
         `${runId}: tokens=${usage.totalTokens} (parent=${parentUsage.totalTokens} child=${childUsage.totalTokens}) iters=${record.iterations} wall=${result.wallMs}ms children=${children.length} success=${scored.success} rubric=${scored.rubric}${result.error ? ` error=${result.error}` : ""}`,
       );
@@ -487,31 +555,28 @@ async function main(): Promise<void> {
   }
 
   const summary = summarize(records);
-  writeFileSync(
-    RESULTS_FILE,
-    `${JSON.stringify(
-      {
-        startedAt,
-        finishedAt: new Date().toISOString(),
-        conditions: {
-          provider: PROVIDER,
-          model: MODEL,
-          thinking: THINKING,
-          pi: "1.12.0",
-          bun: Bun.version,
-          direct: "one pi agent with read, edit and write tools",
-          delegated:
-            "parent pi agent with read, edit, write and delegate_task; child is a separate pi session with read, edit and write run by the extension",
-          scoring: "deterministic behavioral tests in research/subagent/run.ts",
-        },
-        runs: records,
-        summary,
+  const results = redactDeep(
+    {
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      conditions: {
+        provider: PROVIDER,
+        model: MODEL,
+        thinking: THINKING,
+        pi: "1.12.0",
+        bun: Bun.version,
+        armOrder: "alternates direct and delegated across variants; recorded run used fixed order direct then delegated",
+        direct: "one pi agent with read, edit and write tools",
+        delegated:
+          "parent pi agent with read, edit, write and delegate_task; child is a separate pi session with read, edit and write run by the extension",
+        scoring: "deterministic behavioral tests in research/subagent/run.ts",
       },
-      null,
-      2,
-    )}\n`,
-    "utf8",
+      runs: records,
+      summary,
+    },
+    REDACTIONS,
   );
+  writeFileSync(RESULTS_FILE, `${JSON.stringify(results, null, 2)}\n`, "utf8");
   console.error(JSON.stringify(summary, null, 2));
   rmSync(WORK, { recursive: true, force: true });
 }

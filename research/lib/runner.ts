@@ -6,6 +6,49 @@ import { join } from "node:path";
 export const PROVIDER = "opencode-go";
 export const MODEL = "deepseek-v4.1-flash";
 export const THINKING = "low";
+export const PI_BIN = Bun.which("pi") ?? Bun.which("pi.exe") ?? "pi";
+
+export type PathReplacement = { path: string; label: string };
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function redactText(text: string, replacements: PathReplacement[]): string {
+  let result = text;
+  const ordered = replacements
+    .filter((replacement) => replacement.path.length > 0)
+    .sort((a, b) => b.path.length - a.path.length);
+  for (const { path, label } of ordered) {
+    const variants = new Set([
+      path,
+      path.replace(/\\/g, "/"),
+      path.replace(/\//g, "\\"),
+    ]);
+    for (const variant of variants) {
+      result = result.replace(new RegExp(escapeRegExp(variant), "gi"), label);
+    }
+  }
+  return result;
+}
+
+export function redactDeep<T>(value: T, replacements: PathReplacement[]): T {
+  if (typeof value === "string") return redactText(value, replacements) as T;
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, replacements)) as T;
+  if (value && typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = redactDeep(item, replacements);
+    }
+    return result as T;
+  }
+  return value;
+}
+
+export function alternateArms<T>(arms: readonly T[], index: number): T[] {
+  const order = [...arms];
+  return index % 2 === 0 ? order : order.reverse();
+}
 
 export type Usage = {
   input: number;
@@ -178,7 +221,7 @@ export function runPi(options: PiOptions): Promise<RunResult> {
 
   const start = performance.now();
   return new Promise<RunResult>((resolve) => {
-    const child = spawn("pi", args, {
+    const child = spawn(PI_BIN, args, {
       cwd: options.cwd,
       env: childEnv(options.env),
       stdio: ["pipe", "pipe", "pipe"],
@@ -239,7 +282,7 @@ export function parseEvents(stdout: string): ParsedEvents {
   let iterations = 0;
   let finalText = "";
   let lastError: string | null = null;
-  let extensionErrors: string[] = [];
+  const extensionErrors: string[] = [];
   let retries = 0;
   const toolStarts = new Map<string, { name: string; arguments: unknown }>();
   const toolCalls: ToolCallRecord[] = [];

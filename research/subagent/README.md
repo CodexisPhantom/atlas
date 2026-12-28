@@ -1,6 +1,6 @@
 # Delegating to a subagent
 
-Issue #46. Question: when should a task be handed to a subagent instead of handled inline?
+Issue #46 asks when a task should be handed to a subagent instead of handled inline.
 
 ## Conditions
 
@@ -25,7 +25,11 @@ Mean tokens is the sum of provider `totalTokens`, which equals input + cacheRead
 
 ## Finding
 
-Delegation increased mean token use 2.4 times on independent slices and 3.2 times on a shared-file slice, and raised wall time to 21729 ms against 7660 ms and 26720 ms against 11895 ms. Iterations rose from 3.00 to 6.67 and 8.33. All four groups reached 100 percent success and mean rubric 5, so delegation added cost without a quality gain on these tasks. The independent slice paid for the parent brief, a full child context and a result readback. The shared-file slice paid more: parent tokens rose from 7503 on independent work to 11368 because the parent read the file again after the child edited it. The measurement shows no case here where delegation saved tokens or time.
+Delegation increased mean token use 2.4 times on independent slices and 3.2 times on a shared-file slice, and raised wall time to 21729 ms against 7660 ms and 26720 ms against 11895 ms. Iterations rose from 3.00 to 6.67 and 8.33. All four groups reached 100 percent success and mean rubric 5, so delegation added cost without a quality gain on these tasks. The independent slice paid for the parent brief, a full child context and a result readback. The shared-file slice paid more because parent tokens rose from 7503 on independent work to 11368 after the parent read the file again. The measurement shows no case here where delegation saved tokens or time.
+
+## Limits
+
+The recorded run used three runs per variant and arm on one provider and model. All 12 runs reached 100% success and rubric 5, so the tasks did not separate quality. Wall time ranged from 5945 to 34410 ms across runs. The tasks are small pure functions, and child calls averaged near 6.9k tokens. The recorded run used fixed arm order direct then delegated for every variant; the script now alternates arm order. The recorded scorer did not assert that the parent delegated or that the parent skipped Task 2, and it checked only the error name, not the required message text or negative and non-integer sizes. The script now enforces those checks, and the recorded scores were not recomputed.
 
 ## Reproduce
 

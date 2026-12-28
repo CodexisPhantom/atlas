@@ -7,13 +7,24 @@ import { searchMail } from "../../packages/api/src/mail/search";
 import { createTestDb } from "../../packages/api/src/test-db";
 import { mailAccounts, mailMessages, mailThreads } from "../../packages/db/src/schema/mail";
 
-import { MODEL, PROVIDER, THINKING, runPi, type Usage } from "../lib/runner";
+import {
+  MODEL,
+  PROVIDER,
+  THINKING,
+  alternateArms,
+  redactDeep,
+  runPi,
+  type PathReplacement,
+  type Usage,
+} from "../lib/runner";
 
 console.log = (...args: unknown[]) => console.error(...args);
 
 const RAW_DIR = join(import.meta.dir, "raw");
 const RESULTS_FILE = join(import.meta.dir, "results.json");
 const MAILBOX_FILE = join(import.meta.dir, "mailbox.json");
+const ROOT = join(import.meta.dir, "..", "..");
+const REDACTIONS: PathReplacement[] = [{ path: ROOT, label: "<REPO>" }];
 
 type Party = { name?: string; address?: string };
 type MailboxMessage = {
@@ -57,9 +68,18 @@ const tasks: Task[] = [
       const checks = {
         code: /blv[- ]?4827/i.test(text),
         dates: /\b12\b/.test(lower) && /\b15\b/.test(lower) && lower.includes("june"),
+        year: /\b2027\b/.test(lower),
       };
-      const success = checks.code && checks.dates;
-      const rubric = success ? 5 : checks.code ? 4 : lower.includes("lisbon") || lower.includes("hotel") ? 2 : 1;
+      const success = checks.code && checks.dates && checks.year;
+      const rubric = success
+        ? 5
+        : checks.code
+          ? 4
+          : checks.dates || checks.year
+            ? 3
+            : lower.includes("lisbon") || lower.includes("hotel")
+              ? 2
+              : 1;
       return { success, rubric, checks };
     },
   },
@@ -71,9 +91,19 @@ const tasks: Task[] = [
       const checks = {
         invoice: /nw[- ]?2027[- ]?0312/i.test(text),
         amount: /419[.,]60/.test(text),
+        currency: /\beur\b|€/i.test(text),
+        deadline: /(?:30\s+april\s+2027|2027-04-30)/i.test(text),
       };
-      const success = checks.invoice && checks.amount;
-      const rubric = success ? 5 : checks.invoice ? 4 : lower.includes("nordwind") ? 2 : 1;
+      const success = checks.invoice && checks.amount && checks.currency && checks.deadline;
+      const rubric = success
+        ? 5
+        : checks.invoice
+          ? 4
+          : checks.amount || checks.currency || checks.deadline
+            ? 3
+            : lower.includes("nordwind")
+              ? 2
+              : 1;
       return { success, rubric, checks };
     },
   },
@@ -88,7 +118,15 @@ const tasks: Task[] = [
         person: /mira\s+chen/i.test(text),
       };
       const success = checks.time && checks.person;
-      const rubric = success ? 5 : checks.time || checks.person ? 4 : lower.includes("meeting") ? 2 : 1;
+      const rubric = success
+        ? 5
+        : checks.time
+          ? 4
+          : checks.person
+            ? 3
+            : lower.includes("meeting")
+              ? 2
+              : 1;
       return { success, rubric, checks };
     },
   },
@@ -262,8 +300,8 @@ async function main(): Promise<void> {
   mkdirSync(RAW_DIR, { recursive: true });
   const records: RunRecord[] = [];
   try {
-    for (const task of tasks) {
-      for (const arm of ["wide", "targeted"] as const) {
+    for (const [taskIndex, task] of tasks.entries()) {
+      for (const arm of alternateArms(["wide", "targeted"] as const, taskIndex)) {
         const widePrompt = `Question: ${task.question}\n\nMailbox:\n\n${formatted}`;
         const prompt = arm === "wide" ? widePrompt : task.question;
         const result = await runPi({
@@ -306,8 +344,9 @@ async function main(): Promise<void> {
           error: result.error,
           retries: result.retries,
         };
-        records.push(record);
-        writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");
+        const safeRecord = redactDeep(record, REDACTIONS);
+        records.push(safeRecord);
+        writeFileSync(join(RAW_DIR, `${runId}.json`), `${JSON.stringify(safeRecord, null, 2)}\n`, "utf8");
         console.error(
           `${runId}: tokens=${result.usage.totalTokens} iters=${result.iterations} wall=${result.wallMs}ms retries=${result.retries} success=${scored.success} rubric=${scored.rubric}${result.error ? ` error=${result.error}` : ""}`,
         );
@@ -319,38 +358,36 @@ async function main(): Promise<void> {
   }
 
   const summary = summarize(records);
-  writeFileSync(
-    RESULTS_FILE,
-    `${JSON.stringify(
-      {
-        startedAt,
-        finishedAt: new Date().toISOString(),
-        conditions: {
-          provider: PROVIDER,
-          model: MODEL,
-          thinking: THINKING,
-          pi: "1.12.0",
-          bun: Bun.version,
-          corpus: {
-            file: "research/token-budget/mailbox.json",
-            seed: mailbox.seed,
-            threads: mailbox.threads.length,
-            messages: mailbox.threads.reduce((total, thread) => total + thread.messages.length, 0),
-            chars: JSON.stringify(mailbox).length,
-          },
-          wide: "full mailbox text in the user prompt, no tools",
-          targeted: "pi extension tools search_mail and read_message over packages/api searchMail and mail_messages",
-          scoring: "deterministic keyword checks in research/token-budget/run.ts",
+  const results = redactDeep(
+    {
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      conditions: {
+        provider: PROVIDER,
+        model: MODEL,
+        thinking: THINKING,
+        pi: "1.12.0",
+        bun: Bun.version,
+        corpus: {
+          file: "research/token-budget/mailbox.json",
+          seed: mailbox.seed,
+          threads: mailbox.threads.length,
+          messages: mailbox.threads.reduce((total, thread) => total + thread.messages.length, 0),
+          chars: JSON.stringify(mailbox).length,
+          fileBytes: Buffer.byteLength(readFileSync(MAILBOX_FILE, "utf8")),
         },
-        preflight,
-        runs: records,
-        summary,
+        armOrder: "alternates wide and targeted across tasks; recorded run used fixed order wide then targeted",
+        wide: "full mailbox text in the user prompt, no tools",
+        targeted: "pi extension tools search_mail and read_message over packages/api searchMail and mail_messages",
+        scoring: "deterministic keyword checks in research/token-budget/run.ts",
       },
-      null,
-      2,
-    )}\n`,
-    "utf8",
+      preflight,
+      runs: records,
+      summary,
+    },
+    REDACTIONS,
   );
+  writeFileSync(RESULTS_FILE, `${JSON.stringify(results, null, 2)}\n`, "utf8");
   console.error(JSON.stringify({ preflight, summary }, null, 2));
 }
 
