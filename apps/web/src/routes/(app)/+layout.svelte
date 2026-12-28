@@ -19,6 +19,7 @@
 	const labels: Record<string, string> = {
 		dashboard: 'Dashboard',
 		inbox: 'Inbox',
+		calendar: 'Calendar',
 		chat: 'Chat',
 		approvals: 'Approvals',
 		connectors: 'Connectors'

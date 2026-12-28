@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import CalendarBlankIcon from 'phosphor-svelte/lib/CalendarBlank';
 	import CaretUpDownIcon from 'phosphor-svelte/lib/CaretUpDown';
 	import ChatCircleIcon from 'phosphor-svelte/lib/ChatCircle';
 	import CompassIcon from 'phosphor-svelte/lib/Compass';
@@ -23,6 +24,7 @@
 	const items = [
 		{ title: 'Dashboard', href: '/dashboard', icon: SquaresFourIcon },
 		{ title: 'Inbox', href: '/inbox', icon: TrayIcon },
+		{ title: 'Calendar', href: '/calendar', icon: CalendarBlankIcon },
 		{ title: 'Chat', href: '/chat', icon: ChatCircleIcon },
 		{ title: 'Approvals', href: '/approvals', icon: SealCheckIcon },
 		{ title: 'Connectors', href: '/connectors', icon: PlugsIcon }
