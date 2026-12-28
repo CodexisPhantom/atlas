@@ -9,6 +9,7 @@ import {
   listProposals,
   type Proposal,
 } from "../approvals/service";
+import { prepareEmail } from "../mail/send";
 
 export type Tool = {
   definition: ToolDefinition;
@@ -30,6 +31,10 @@ const asObject = (value: unknown) =>
     ? (value as Record<string, unknown>)
     : undefined;
 
+const PAYLOAD_HELP =
+  "For send_email: { from?: the user's sending address, to: string[], cc?: string[], " +
+  "subject: string, text: string (plain-text body) }.";
+
 /**
  * Chat tools over the approval queue. The model can create, list, read and edit proposals.
  * Approving and rejecting stay with the user, so nothing runs without a human decision.
@@ -50,7 +55,7 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
               description: "e.g. send_email, create_event, create_task",
             },
             summary: { type: "string", description: "One line the user reads in the queue" },
-            payload: { type: "object", description: "Action details" },
+            payload: { type: "object", description: `Action details. ${PAYLOAD_HELP}` },
           },
           required: ["actionType", "summary"],
         },
@@ -59,12 +64,18 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
         const actionType = asString(args.actionType);
         const summary = asString(args.summary);
         if (!actionType || !summary) return { error: "actionType and summary must be strings" };
+        let payload = asObject(args.payload) ?? {};
+        if (actionType === "send_email") {
+          const email = await prepareEmail(db, userId, payload);
+          if ("error" in email) return email;
+          payload = email.payload;
+        }
         const proposal = await createProposal(db, {
           userId,
           actor: "chat",
           actionType,
           summary,
-          payload: asObject(args.payload) ?? {},
+          payload,
           // A replayed tool call maps to the same proposal.
           idempotencyKey: `chat:${sessionId}:${call.id}`,
         });
@@ -117,7 +128,10 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
           properties: {
             id: { type: "string" },
             summary: { type: "string" },
-            payload: { type: "object", description: "Replaces the whole payload" },
+            payload: {
+              type: "object",
+              description: `Replaces the whole payload. ${PAYLOAD_HELP}`,
+            },
           },
           required: ["id"],
         },
@@ -126,8 +140,13 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
         const id = asString(args.id);
         if (!id) return { error: "id must be a string" };
         const summary = asString(args.summary);
-        const payload = asObject(args.payload);
+        let payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
+        if (payload && (await getProposal(db, id, userId, "chat")).actionType === "send_email") {
+          const email = await prepareEmail(db, userId, payload);
+          if ("error" in email) return email;
+          payload = email.payload;
+        }
         return view(await decide(db, id, userId, { event: "edit", summary, payload }, "chat"));
       },
     },
