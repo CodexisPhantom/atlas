@@ -1,0 +1,33 @@
+{
+  "runId": "invoice-wide",
+  "arm": "wide",
+  "task": "invoice",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "Which Nordwind Energie invoice is unpaid, and what amount is due?",
+  "promptChars": 124025,
+  "promptSha256": "3ece4a5b138f3b116e435a69064b92627a9e60fe3a82ff0910d30c94e109207c",
+  "usage": {
+    "input": 31038,
+    "output": 102,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 65,
+    "totalTokens": 31140,
+    "costTotal": 0.0047169
+  },
+  "iterations": 1,
+  "wallMs": 7415,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "invoice": true,
+    "amount": true
+  },
+  "finalText": "The unpaid Nordwind Energie invoice is **NW-2027-0312**, with **419.60 EUR** due (payment deadline: 30 April 2027).",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

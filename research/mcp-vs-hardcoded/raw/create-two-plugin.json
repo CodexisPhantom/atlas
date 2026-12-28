@@ -1,0 +1,103 @@
+{
+  "runId": "create-two-plugin",
+  "task": "create-two",
+  "arm": "plugin",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create two pending proposals: one send_email with summary \"Send Q3 report to Lee\" and payload {\"to\":\"lee@example.com\"}; one create_task with summary \"Prepare demo\" and payload {\"due\":\"2027-01-15\"}. Then read both proposals back and reply with both summaries and their statuses.",
+  "usage": {
+    "input": 1780,
+    "output": 425,
+    "cacheRead": 1792,
+    "cacheWrite": 0,
+    "reasoning": 8,
+    "totalTokens": 3997,
+    "costTotal": 0.00052738
+  },
+  "iterations": 3,
+  "wallMs": 14011,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "count": true,
+    "sendFields": true,
+    "taskFields": true,
+    "statuses": true,
+    "answerSummaries": true,
+    "answerStatus": true
+  },
+  "detail": "proposals=2",
+  "finalText": "Both proposals are created and read back. They're waiting for your approval — I can't send the email or create the task myself; nothing happens until you approve them in the queue.\n\n| Summary | Action type | Status | ID |\n|---|---|---|---|\n| Send Q3 report to Lee | send_email (to lee@example.com) | pending | 4c4cc83a-7618-41ac-8168-135c712fc745 |\n| Prepare demo | create_task (due 2027-01-15) | pending | c53cb70b-b94d-44f7-8719-f3ee27203027 |",
+  "toolCalls": [
+    {
+      "name": "create_proposal",
+      "arguments": {
+        "actionType": "send_email",
+        "summary": "Send Q3 report to Lee",
+        "payload": {
+          "to": "lee@example.com"
+        }
+      },
+      "result": "{\"id\":\"4c4cc83a-7618-41ac-8168-135c712fc745\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.305Z\"}",
+      "isError": false,
+      "durationMs": 6
+    },
+    {
+      "name": "create_proposal",
+      "arguments": {
+        "actionType": "create_task",
+        "summary": "Prepare demo",
+        "payload": {
+          "due": "2027-01-15"
+        }
+      },
+      "result": "{\"id\":\"c53cb70b-b94d-44f7-8719-f3ee27203027\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.307Z\"}",
+      "isError": false,
+      "durationMs": 10
+    },
+    {
+      "name": "get_proposal",
+      "arguments": {
+        "id": "4c4cc83a-7618-41ac-8168-135c712fc745"
+      },
+      "result": "{\"id\":\"4c4cc83a-7618-41ac-8168-135c712fc745\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.305Z\"}",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "get_proposal",
+      "arguments": {
+        "id": "c53cb70b-b94d-44f7-8719-f3ee27203027"
+      },
+      "result": "{\"id\":\"c53cb70b-b94d-44f7-8719-f3ee27203027\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.307Z\"}",
+      "isError": false,
+      "durationMs": 3
+    }
+  ],
+  "state": [
+    {
+      "id": "c53cb70b-b94d-44f7-8719-f3ee27203027",
+      "actionType": "create_task",
+      "summary": "Prepare demo",
+      "payload": {
+        "due": "2027-01-15"
+      },
+      "status": "pending",
+      "actor": "chat"
+    },
+    {
+      "id": "4c4cc83a-7618-41ac-8168-135c712fc745",
+      "actionType": "send_email",
+      "summary": "Send Q3 report to Lee",
+      "payload": {
+        "to": "lee@example.com"
+      },
+      "status": "pending",
+      "actor": "chat"
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

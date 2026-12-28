@@ -1,0 +1,75 @@
+{
+  "runId": "rare-used-offices-inline",
+  "scenario": "rare-used",
+  "variant": "offices",
+  "arm": "inline",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+  "usage": {
+    "input": 2698,
+    "output": 1300,
+    "cacheRead": 2560,
+    "cacheWrite": 0,
+    "reasoning": 496,
+    "totalTokens": 6558,
+    "costTotal": 0.00119238
+  },
+  "iterations": 3,
+  "wallMs": 9389,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "scriptExists": true,
+    "outputExists": true,
+    "outputMatches": true,
+    "stdoutMatch": true,
+    "inputUnchanged": true,
+    "format": true,
+    "noExternalImport": true
+  },
+  "detail": "exit=0 stdout=\"migrated 2\"",
+  "finalText": "Created `migrate.ts` using only Node built-ins (`node:fs`, `node:path`, `node:url`), implementing:\n\n- `id` → `v2-` + zero-padded 4-digit id\n- `firstName` / `lastName` split on the last space (whole name + `\"\"` if no space)\n- `createdAt` → date + `T00:00:00Z`\n- `tags` deduplicated and sorted alphabetically\n- Input order preserved\n- Reads `data/v1.json` (unchanged), writes 2-space indented `data/v2.json` with trailing newline, prints `migrated <n>`, exits 0\n\nAlso wrote the expected `data/v2.json` output for the current input.",
+  "toolNames": [
+    "read",
+    "write",
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "read",
+      "arguments": {
+        "path": "data/v1.json",
+        "offset": null,
+        "limit": null
+      },
+      "result": "[\n  {\n    \"id\": 1,\n    \"full_name\": \"Lausanne Office\",\n    \"created\": \"2026-06-15\",\n    \"tags\": [\n      \"west\",\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": 250,\n    \"full_name\": \"Zurich\",\n    \"created\": \"2026-07-04\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "migrate.ts",
+        "content": "import { readFileSync, writeFileSync } from \"node:fs\";\nimport { dirname, join } from \"node:path\";\nimport { fileURLToPath } from \"node:url\";\n\ninterface V1Record {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n}\n\ninterface V2Record {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n}\n\nconst root = dirname(fileURLToPath(import.meta.url));\nconst inputPath = join(root, \"data\", \"v1.json\");\nconst outputPath = join(root, \"data\", \"v2.json\");\n\nconst input: V1Record[] = JSON.parse(readFileSync(inputPath, \"utf8\"));\n\nconst output: V2Record[] = input.map((record) => {\n  const spaceIndex = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    spaceIndex === -1 ? record.full_name : record.full_name.slice(0, spaceIndex);\n  const lastName =\n    spaceIndex === -1 ? \"\" : record.full_name.slice(spaceIndex + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(outputPath, `${JSON.stringify(output, null, 2)}\\n`, \"utf8\");\nconsole.log(`migrated ${output.length}`);\n"
+      },
+      "result": "Successfully wrote to migrate.ts",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "data/v2.json",
+        "content": "[\n  {\n    \"id\": \"v2-0001\",\n    \"firstName\": \"Lausanne\",\n    \"lastName\": \"Office\",\n    \"createdAt\": \"2026-06-15T00:00:00Z\",\n    \"tags\": [\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": \"v2-0250\",\n    \"firstName\": \"Zurich\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-07-04T00:00:00Z\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n"
+      },
+      "result": "Successfully wrote to data/v2.json",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

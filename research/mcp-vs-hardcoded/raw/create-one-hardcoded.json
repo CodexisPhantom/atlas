@@ -1,0 +1,70 @@
+{
+  "runId": "create-one-hardcoded",
+  "task": "create-one",
+  "arm": "hardcoded",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Use the proposal tools to create one pending proposal with actionType \"send_email\", summary \"Email Mira about Friday\", and payload {\"to\":\"mira@example.com\",\"subject\":\"Friday\"}. Then list proposals and reply with the created proposal's id and status.",
+  "usage": {
+    "input": 921,
+    "output": 279,
+    "cacheRead": 1792,
+    "cacheWrite": 0,
+    "reasoning": 52,
+    "totalTokens": 2992,
+    "costTotal": 0.00031093
+  },
+  "iterations": 3,
+  "wallMs": 7217,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "count": true,
+    "fields": true,
+    "status": true,
+    "answerId": true,
+    "answerStatus": true
+  },
+  "detail": "proposals=1",
+  "finalText": "I'll create the proposal first, then check the queue.\n\nDone. I created one proposal and it's sitting in the approval queue — nothing has been sent yet; it needs your approval to execute.\n\n- **id:** 660da52c-207f-4564-8177-f86fd193adee\n- **status:** pending\n- actionType: send_email · payload: {\"to\":\"mira@example.com\",\"subject\":\"Friday\"}\n\nThe queue listing confirms it's the only proposal there, with the same status.",
+  "toolCalls": [
+    {
+      "name": "create_proposal",
+      "arguments": {
+        "actionType": "send_email",
+        "summary": "Email Mira about Friday",
+        "payload": {
+          "to": "mira@example.com",
+          "subject": "Friday"
+        }
+      },
+      "result": "{\"id\":\"660da52c-207f-4564-8177-f86fd193adee\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:33:48.590Z\"}",
+      "isError": true,
+      "durationMs": null
+    },
+    {
+      "name": "list_proposals",
+      "arguments": {},
+      "result": "{\"proposals\":[{\"id\":\"660da52c-207f-4564-8177-f86fd193adee\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:33:48.590Z\"}]}",
+      "isError": false,
+      "durationMs": null
+    }
+  ],
+  "state": [
+    {
+      "id": "660da52c-207f-4564-8177-f86fd193adee",
+      "actionType": "send_email",
+      "summary": "Email Mira about Friday",
+      "payload": {
+        "to": "mira@example.com",
+        "subject": "Friday"
+      },
+      "status": "pending",
+      "actor": "chat"
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

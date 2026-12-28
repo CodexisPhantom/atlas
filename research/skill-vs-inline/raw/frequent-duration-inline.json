@@ -1,0 +1,67 @@
+{
+  "runId": "frequent-duration-inline",
+  "scenario": "frequent",
+  "variant": "duration",
+  "arm": "inline",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create `src/parseDuration.ts` exporting `parseDuration(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `h` = 3600, `m` = 60, `s` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+  "usage": {
+    "input": 3808,
+    "output": 2266,
+    "cacheRead": 3840,
+    "cacheWrite": 0,
+    "reasoning": 1571,
+    "totalTokens": 9914,
+    "costTotal": 0.00194232
+  },
+  "iterations": 3,
+  "wallMs": 16058,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "fileExists": true,
+    "behavior": true,
+    "errorContract": true,
+    "namedExport": true,
+    "jsdocExample": true,
+    "styleRules": true
+  },
+  "detail": "",
+  "finalText": "Created `src/parseDuration.ts` with the requested `parseDuration` export. It validates input at runtime, parses `h`/`m`/`s` tokens, rejects malformed durations with `RangeError`, and follows the project’s TypeScript formatting rules.",
+  "toolNames": [
+    "write",
+    "edit"
+  ],
+  "toolCalls": [
+    {
+      "name": "write",
+      "arguments": {
+        "path": "src/parseDuration.ts",
+        "content": "const UNIT_SECONDS: Record<string, number> = { h: 3600, m: 60, s: 1 };\n\n/**\n * Parses a whitespace-separated duration such as \"1h 30m\" into total seconds.\n * @example parseDuration(\"1h 30m\"); // 5400\n */\nexport function parseDuration(input: string): number {\n  if (typeof input !== \"string\" || input.trim() === \"\") {\n    throw new RangeError(\"Invalid duration: input must be a non-empty string.\");\n  }\n\n  let total = 0;\n  const tokens = input.trim().split(/\\s+/);\n  for (const token of tokens) {\n    const match = /^([1-9]\\d*)([hms])$/.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid duration: malformed token \"${token}\".`);\n    }\n    const amount = Number(match[1]);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n    const unit = match[2];\n    const weight = UNIT_SECONDS[unit];\n    if (weight === undefined) {\n      throw new RangeError(`Invalid duration: unknown unit in \"${token}\".`);\n    }\n    total += amount * weight;\n    if (!Number.isSafeInteger(total)) {\n      throw new RangeError(\"Invalid duration: total is too large.\");\n    }\n  }\n  return total;\n}\n"
+      },
+      "result": "Successfully wrote to src/parseDuration.ts",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "edit",
+      "arguments": {
+        "path": "src/parseDuration.ts",
+        "edits": [
+          {
+            "oldText": "    const amount = Number(match[1]);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n    const unit = match[2];\n    const weight = UNIT_SECONDS[unit];",
+            "newText": "    const amountText = match[1];\n    const unit = match[2];\n    if (amountText === undefined || unit === undefined) {\n      throw new RangeError(`Invalid duration: malformed token \"${token}\".`);\n    }\n    const amount = Number(amountText);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n    const weight = UNIT_SECONDS[unit];"
+          }
+        ]
+      },
+      "result": "Successfully replaced 1 block(s) in src/parseDuration.ts.",
+      "isError": false,
+      "durationMs": 2
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

@@ -1,0 +1,39 @@
+{
+  "runId": "catering-deadline-selected",
+  "arm": "selected",
+  "task": "catering-deadline",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "Who is running catering, and what is the headcount deadline?",
+  "messageCount": 2,
+  "selectedMessageIds": [
+    "th-022",
+    "th-035"
+  ],
+  "promptChars": 569,
+  "promptSha256": "aa187925c3373cf1c49fdb1f37102eaba8e6c0d650c3e148b391142630a9d78a",
+  "prompt": "Question: Who is running catering, and what is the headcount deadline?\n\nThread:\n\n--- Message th-022 ---\nFrom: Sofia Almeida <sofia.almeida@example.com>\nDate: 2026-09-03T09:57:00.000Z\nSubject: Re: Offsite planning 2027\n\nCatering is being run by Sofia Almeida. The headcount deadline is 3 September 2027, so please reply to the sign-up sheet before then.\n\n--- Message th-035 ---\nFrom: Luca Ferrari <luca.ferrari@example.com>\nDate: 2026-09-12T09:38:00.000Z\nSubject: Re: Offsite planning 2027\n\nI will confirm the number of shuttle passengers once the final headcount is in.",
+  "usage": {
+    "input": 320,
+    "output": 117,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 89,
+    "totalTokens": 437,
+    "costTotal": 0.0001182
+  },
+  "iterations": 1,
+  "wallMs": 2243,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "person": true,
+    "deadline": true
+  },
+  "finalText": "Catering is being run by **Sofia Almeida**, and the headcount deadline is **3 September 2027**.",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

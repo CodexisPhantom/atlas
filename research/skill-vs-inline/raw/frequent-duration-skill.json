@@ -1,0 +1,63 @@
+{
+  "runId": "frequent-duration-skill",
+  "scenario": "frequent",
+  "variant": "duration",
+  "arm": "skill",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create `src/parseDuration.ts` exporting `parseDuration(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `h` = 3600, `m` = 60, `s` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+  "usage": {
+    "input": 3305,
+    "output": 1532,
+    "cacheRead": 2560,
+    "cacheWrite": 0,
+    "reasoning": 1021,
+    "totalTokens": 7397,
+    "costTotal": 0.00142263
+  },
+  "iterations": 3,
+  "wallMs": 11554,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "fileExists": true,
+    "behavior": true,
+    "errorContract": true,
+    "namedExport": true,
+    "jsdocExample": true,
+    "styleRules": true
+  },
+  "detail": "",
+  "finalText": "Created `src/parseDuration.ts` implementing `parseDuration(input: string): number` with runtime validation, `RangeError` messages, JSDoc, and project formatting rules.",
+  "toolNames": [
+    "read",
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "read",
+      "arguments": {
+        "path": "C:\\Users\\Codexis\\.t3\\worktrees\\atlas\\t3-549c3db3-bf6b24d93a871481\\research\\skill-vs-inline\\skills\\module-rules\\SKILL.md",
+        "offset": null,
+        "limit": null
+      },
+      "result": "---\nname: module-rules\ndescription: Use whenever writing or editing a TypeScript module in this project. Covers exports, runtime validation, errors, JSDoc and formatting.\n---\n\n# TypeScript module rules\n\nUse these rules for every TypeScript module in this project.\n\n- Use strict TypeScript. Do not use `any`.\n- Use double quotes for string literals and semicolons at the end of statements.\n- Indent with two spaces. End the file with a newline.\n- Export exactly the requested function as a named export. Do not add a default export.\n- Add a JSDoc block above the exported function with a one-line description and one `@example` line.\n- Validate inputs at runtime. Throw `RangeError` with a message starting `Invalid <argument>: ` when an argument is invalid. `<argument>` is the function name without `parse`, lowercased: `parseDuration` uses `Invalid duration: `, `parseSize` uses `Invalid size: `, and `parseDelay` uses `Invalid delay: `.\n- Do not import external packages. Use the standard library only.\n- Keep the file under 80 lines.\n",
+      "isError": false,
+      "durationMs": 2
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "src/parseDuration.ts",
+        "content": "/**\n * Parses a whitespace-separated duration into seconds.\n * @example parseDuration(\"1h 30m 5s\"); // 5405\n */\nexport function parseDuration(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid duration: input must be a string.\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed === \"\") {\n    throw new RangeError(\"Invalid duration: input must not be empty.\");\n  }\n\n  const units: Readonly<Record<string, number>> = {\n    h: 3600,\n    m: 60,\n    s: 1,\n  };\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    if (!/^[1-9]\\d*[hms]$/.test(token)) {\n      throw new RangeError(`Invalid duration: malformed token \"${token}\".`);\n    }\n\n    const amount = Number(token.slice(0, -1));\n    const unit = token.charAt(token.length - 1);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n\n    total += amount * units[unit];\n    if (!Number.isSafeInteger(total)) {\n      throw new RangeError(\"Invalid duration: total is too large.\");\n    }\n  }\n\n  return total;\n}\n"
+      },
+      "result": "Successfully wrote to src/parseDuration.ts",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

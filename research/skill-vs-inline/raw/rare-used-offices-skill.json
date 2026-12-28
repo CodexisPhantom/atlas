@@ -1,0 +1,111 @@
+{
+  "runId": "rare-used-offices-skill",
+  "scenario": "rare-used",
+  "variant": "offices",
+  "arm": "skill",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+  "usage": {
+    "input": 1989,
+    "output": 1240,
+    "cacheRead": 8448,
+    "cacheWrite": 0,
+    "reasoning": 212,
+    "totalTokens": 11677,
+    "costTotal": 0.00106769
+  },
+  "iterations": 5,
+  "wallMs": 27298,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "scriptExists": true,
+    "outputExists": true,
+    "outputMatches": true,
+    "stdoutMatch": true,
+    "inputUnchanged": true,
+    "format": true,
+    "noExternalImport": true
+  },
+  "detail": "exit=0 stdout=\"migrated 2\"",
+  "finalText": "Created `migrate.ts` implementing the migration rules, and wrote the resulting `data/v2.json`:\n\n- `1` / `\"Lausanne Office\"` → `v2-0001`, `firstName: \"Lausanne\"`, `lastName: \"Office\"`, `createdAt: \"2026-06-15T00:00:00Z\"`, deduplicated/sorted tags `[\"east\", \"west\"]`\n- `250` / `\"Zurich\"` → `v2-0250`, `firstName: \"Zurich\"`, `lastName: \"\"`, `createdAt: \"2026-07-04T00:00:00Z\"`, tags `[\"north\"]`\n\n`data/v1.json` was left unchanged. Run `bun migrate.ts` (or `node --experimental-strip-types migrate.ts`) to regenerate and print `migrated 2`.",
+  "toolNames": [
+    "read",
+    "read",
+    "write",
+    "read",
+    "read",
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "read",
+      "arguments": {
+        "path": "data/v1.json",
+        "offset": null,
+        "limit": null
+      },
+      "result": "[\n  {\n    \"id\": 1,\n    \"full_name\": \"Lausanne Office\",\n    \"created\": \"2026-06-15\",\n    \"tags\": [\n      \"west\",\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": 250,\n    \"full_name\": \"Zurich\",\n    \"created\": \"2026-07-04\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n",
+      "isError": false,
+      "durationMs": 2
+    },
+    {
+      "name": "read",
+      "arguments": {
+        "path": "C:\\Users\\Codexis\\.t3\\worktrees\\atlas\\t3-549c3db3-bf6b24d93a871481\\research\\skill-vs-inline\\skills\\data-migration\\SKILL.md",
+        "offset": null,
+        "limit": null
+      },
+      "result": "---\nname: data-migration\ndescription: Use when migrating legacy JSON data from schema v1 to v2 in this project.\n---\n\n# Legacy JSON migration rules\n\nWhen asked to migrate v1 JSON data to v2:\n\n- Input records have `id` (number), `full_name` (string, `First Last`), `created` (YYYY-MM-DD), and `tags` (array of strings, duplicates allowed).\n- Output records have:\n  - `id`: string `v2-` followed by the zero-padded 4-digit input id. For example `7` becomes `v2-0007`.\n  - `firstName` and `lastName`: split `full_name` on the last space. With no space, `firstName` is the whole name and `lastName` is `\"\"`.\n  - `createdAt`: the input date followed by `T00:00:00Z`.\n  - `tags`: duplicates removed and sorted alphabetically.\n- Keep the input order in the output array.\n- Write the script as `migrate.ts` in the working directory.\n- The script reads `data/v1.json`, writes `data/v2.json` as 2-space indented JSON with a trailing newline, prints `migrated <n>` to stdout, and exits 0. It must not change `data/v1.json`.\n- Use only Bun or Node built-ins. Do not import external packages.\n",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "migrate.ts",
+        "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ntype V1Record = {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n};\n\ntype V2Record = {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n};\n\nconst input = JSON.parse(readFileSync(\"data/v1.json\", \"utf8\")) as V1Record[];\n\nconst output: V2Record[] = input.map((record) => {\n  const lastSpace = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    lastSpace === -1 ? record.full_name : record.full_name.slice(0, lastSpace);\n  const lastName = lastSpace === -1 ? \"\" : record.full_name.slice(lastSpace + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(\"data/v2.json\", `${JSON.stringify(output, null, 2)}\\n`, \"utf8\");\nconsole.log(`migrated ${output.length}`);\n"
+      },
+      "result": "Successfully wrote to migrate.ts",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "read",
+      "arguments": {
+        "path": "data/v2.json",
+        "offset": null,
+        "limit": null
+      },
+      "result": "ENOENT: no such file or directory, access 'C:\\Users\\Codexis\\AppData\\Local\\Temp\\atlas-research-skill-vs-inline\\data\\v2.json'",
+      "isError": true,
+      "durationMs": 0
+    },
+    {
+      "name": "read",
+      "arguments": {
+        "path": "data/v1.json",
+        "offset": null,
+        "limit": null
+      },
+      "result": "[\n  {\n    \"id\": 1,\n    \"full_name\": \"Lausanne Office\",\n    \"created\": \"2026-06-15\",\n    \"tags\": [\n      \"west\",\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": 250,\n    \"full_name\": \"Zurich\",\n    \"created\": \"2026-07-04\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "data/v2.json",
+        "content": "[\n  {\n    \"id\": \"v2-0001\",\n    \"firstName\": \"Lausanne\",\n    \"lastName\": \"Office\",\n    \"createdAt\": \"2026-06-15T00:00:00Z\",\n    \"tags\": [\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": \"v2-0250\",\n    \"firstName\": \"Zurich\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-07-04T00:00:00Z\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n"
+      },
+      "result": "Successfully wrote to data/v2.json",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

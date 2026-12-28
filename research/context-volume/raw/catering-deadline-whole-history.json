@@ -1,0 +1,34 @@
+{
+  "runId": "catering-deadline-whole-history",
+  "arm": "whole-history",
+  "task": "catering-deadline",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "Who is running catering, and what is the headcount deadline?",
+  "messageCount": 52,
+  "promptChars": 12483,
+  "promptSha256": "c604a675a23b4dd12f23deeeb6da69e0b70385c58dbec527a5fc68393898d11e",
+  "usage": {
+    "input": 3955,
+    "output": 95,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 54,
+    "totalTokens": 4050,
+    "costTotal": 0.00065025
+  },
+  "iterations": 1,
+  "wallMs": 2017,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "person": true,
+    "deadline": true
+  },
+  "finalText": "Catering is being run by **Sofia Almeida**. The headcount deadline is **3 September 2027** (reply to the sign-up sheet before then). — Message th-022",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

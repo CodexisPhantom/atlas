@@ -1,0 +1,899 @@
+{
+  "seed": 20261228,
+  "description": "Synthetic email thread for the context-volume experiment. All names, addresses and facts are fictional.",
+  "subject": "Offsite planning 2027",
+  "participants": [
+    "ada@example.com",
+    "mira.chen@example.com",
+    "luca.ferrari@example.com",
+    "priya.nair@example.com",
+    "sofia.almeida@example.com",
+    "jonas.weber@example.ch"
+  ],
+  "messages": [
+    {
+      "id": "th-001",
+      "index": 0,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-20T09:00:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Kickoff for the team offsite. Please use this thread for venue ideas, dates, budget questions and travel notes."
+    },
+    {
+      "id": "th-002",
+      "index": 1,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-20T09:17:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I can help coordinate. My first suggestion is somewhere reachable by train so nobody has to drive."
+    },
+    {
+      "id": "th-003",
+      "index": 2,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-21T09:34:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I looked at three places near the lake and one in the old town. I will post details once I hear back about availability."
+    },
+    {
+      "id": "th-004",
+      "index": 3,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-22T09:51:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "For food, the venue we used last year had good options and handled dietary requests well. I can ask them for a quote."
+    },
+    {
+      "id": "th-005",
+      "index": 4,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-22T09:08:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Let us keep the agenda practical. I propose two working sessions in the morning and a planning block after lunch."
+    },
+    {
+      "id": "th-006",
+      "index": 5,
+      "from": {
+        "name": "Jonas Weber",
+        "address": "jonas.weber@example.ch"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-23T09:25:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I added the draft agenda to the shared folder. It is only a first outline, so feel free to edit it."
+    },
+    {
+      "id": "th-007",
+      "index": 6,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-24T09:42:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "A gentle reminder to fill in the availability poll before Wednesday."
+    },
+    {
+      "id": "th-008",
+      "index": 7,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-24T09:59:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The poll closes tomorrow. Right now most people prefer a date in the second half of September."
+    },
+    {
+      "id": "th-009",
+      "index": 8,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-25T09:16:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The old town option has a nice room but no lift. The lake place has a lift and a covered terrace."
+    },
+    {
+      "id": "th-010",
+      "index": 9,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-26T09:33:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I spoke to the caterer at the lake place. They can do vegetarian and vegan meals if we give numbers a week ahead."
+    },
+    {
+      "id": "th-011",
+      "index": 10,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-27T09:50:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Let us not lock a date until we know the travel estimate. Train fares vary a lot depending on the day."
+    },
+    {
+      "id": "th-012",
+      "index": 11,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-27T09:07:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I checked the train prices. A group ticket on a weekday morning is cheaper than the weekend fare."
+    },
+    {
+      "id": "th-013",
+      "index": 12,
+      "from": {
+        "name": "Jonas Weber",
+        "address": "jonas.weber@example.ch"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-28T09:24:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The draft agenda has a long lunch break. I think that is fine if we use the time for a short walk."
+    },
+    {
+      "id": "th-014",
+      "index": 13,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-29T09:41:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Agreed. A short break outside will help everyone stay focused in the afternoon."
+    },
+    {
+      "id": "th-015",
+      "index": 14,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-29T09:58:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I can bring the portable speaker for the group activity, and Mira offered to bring the projector."
+    },
+    {
+      "id": "th-016",
+      "index": 15,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-30T09:15:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The venue asked whether we need a coffee break in the morning. I think yes, and they can include it in the package."
+    },
+    {
+      "id": "th-017",
+      "index": 16,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-31T09:32:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I will prepare a one-page summary of the cost lines so we can compare options side by side."
+    },
+    {
+      "id": "th-018",
+      "index": 17,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-08-31T09:49:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I created a spreadsheet with the draft numbers. Please check the travel and accommodation rows."
+    },
+    {
+      "id": "th-019",
+      "index": 18,
+      "from": {
+        "name": "Jonas Weber",
+        "address": "jonas.weber@example.ch"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-01T09:06:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I noticed the spreadsheet does not include the shuttle from the station. We should add that before comparing totals."
+    },
+    {
+      "id": "th-020",
+      "index": 19,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-02T09:23:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The final date and venue are confirmed: Kraftwerk Zürich, 18 September 2027, with a per-person budget of CHF 140."
+    },
+    {
+      "id": "th-021",
+      "index": 20,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-03T09:40:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Great news on the venue. I updated the budget sheet to match the per-person cap."
+    },
+    {
+      "id": "th-022",
+      "index": 21,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-03T09:57:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Catering is being run by Sofia Almeida. The headcount deadline is 3 September 2027, so please reply to the sign-up sheet before then."
+    },
+    {
+      "id": "th-023",
+      "index": 22,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-04T09:14:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I will ask the venue about the accessible entrance and the lift. The website is not clear about the side door."
+    },
+    {
+      "id": "th-024",
+      "index": 23,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-05T09:31:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Open decisions after today's call: the menu tasting owner is Sofia Almeida, and the shuttle bus owner is Luca Ferrari."
+    },
+    {
+      "id": "th-025",
+      "index": 24,
+      "from": {
+        "name": "Jonas Weber",
+        "address": "jonas.weber@example.ch"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-05T09:48:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I will keep the agenda document updated and move completed items to the archive section."
+    },
+    {
+      "id": "th-026",
+      "index": 25,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-06T09:05:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I will send a reminder about the sign-up sheet on Monday morning."
+    },
+    {
+      "id": "th-027",
+      "index": 26,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-07T09:22:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "One open decision remains: the budget cap owner is Priya Nair. We still need to decide whether the cap includes travel or only the venue."
+    },
+    {
+      "id": "th-028",
+      "index": 27,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-07T09:39:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I will schedule a tasting session for the menu and post two or three time slots in this thread."
+    },
+    {
+      "id": "th-029",
+      "index": 28,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-08T09:56:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I got a quote for a small shuttle bus from the station. It seats twenty and can make two trips in the morning."
+    },
+    {
+      "id": "th-030",
+      "index": 29,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-09T09:13:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Thanks. Please add the shuttle quote to the shared folder so we can compare it with the train option."
+    },
+    {
+      "id": "th-031",
+      "index": 30,
+      "from": {
+        "name": "Jonas Weber",
+        "address": "jonas.weber@example.ch"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-10T09:30:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The projector is in the storage room on the second floor. I will label it before the event."
+    },
+    {
+      "id": "th-032",
+      "index": 31,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-10T09:47:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I have collected the dietary restrictions from everyone who answered so far."
+    },
+    {
+      "id": "th-033",
+      "index": 32,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-11T09:04:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I will check whether the venue invoice can be paid by bank transfer instead of the team card."
+    },
+    {
+      "id": "th-034",
+      "index": 33,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-12T09:21:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The caterer needs a final menu choice by the end of August, so the tasting should happen before then."
+    },
+    {
+      "id": "th-035",
+      "index": 34,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-12T09:38:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I will confirm the number of shuttle passengers once the final headcount is in."
+    },
+    {
+      "id": "th-036",
+      "index": 35,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-13T09:55:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Let us review the open decisions again next Tuesday and close anything that does not need more discussion."
+    },
+    {
+      "id": "th-037",
+      "index": 36,
+      "from": {
+        "name": "Jonas Weber",
+        "address": "jonas.weber@example.ch"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-14T09:12:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I added a backup indoor activity to the agenda in case the weather turns bad."
+    },
+    {
+      "id": "th-038",
+      "index": 37,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-14T09:29:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The sign-up sheet now shows twenty-four people, including two who joined after the last call."
+    },
+    {
+      "id": "th-039",
+      "index": 38,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-15T09:46:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The current per-person estimate still fits under the cap if we keep the shuttle to two trips and choose the standard lunch."
+    },
+    {
+      "id": "th-040",
+      "index": 39,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-16T09:03:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The train tickets are cheaper if we book as a group, so I will collect names tomorrow. Reference 100."
+    },
+    {
+      "id": "th-041",
+      "index": 40,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-17T09:20:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The train tickets are cheaper if we book as a group, so I will collect names tomorrow. Reference 101."
+    },
+    {
+      "id": "th-042",
+      "index": 41,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-17T09:37:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I checked the room capacity again. The large room fits everyone comfortably, and the smaller room is only suitable for breakout groups. Reference 102."
+    },
+    {
+      "id": "th-043",
+      "index": 42,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-18T09:54:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I agree with keeping the morning focused on planning and leaving admin updates for the end of the day. Reference 103."
+    },
+    {
+      "id": "th-044",
+      "index": 43,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-19T09:11:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Thanks for the update. I added a few notes to the shared document and removed the old checklist from the top of the page. Reference 104."
+    },
+    {
+      "id": "th-045",
+      "index": 44,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-19T09:28:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "We still need a backup plan in case the weather is bad for the outdoor activity. Reference 105."
+    },
+    {
+      "id": "th-046",
+      "index": 45,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-20T09:45:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The train tickets are cheaper if we book as a group, so I will collect names tomorrow. Reference 106."
+    },
+    {
+      "id": "th-047",
+      "index": 46,
+      "from": {
+        "name": "Sofia Almeida",
+        "address": "sofia.almeida@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-21T09:02:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I am available on most afternoons next week. Tuesday morning is the only slot I cannot make because of the school pickup. Reference 107."
+    },
+    {
+      "id": "th-048",
+      "index": 47,
+      "from": {
+        "name": "Luca Ferrari",
+        "address": "luca.ferrari@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-21T09:19:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "I uploaded the previous year's feedback notes. Most people asked for more time between sessions and fewer slides. Reference 108."
+    },
+    {
+      "id": "th-049",
+      "index": 48,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-22T09:36:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "We still need a backup plan in case the weather is bad for the outdoor activity. Reference 109."
+    },
+    {
+      "id": "th-050",
+      "index": 49,
+      "from": {
+        "name": "Priya Nair",
+        "address": "priya.nair@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-23T09:53:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The venue asked for a deposit two weeks before the event. I can pay it with the team card once approved. Reference 110."
+    },
+    {
+      "id": "th-051",
+      "index": 50,
+      "from": {
+        "name": "Ada Moreau",
+        "address": "ada@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-24T09:10:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "The train connection from the main station takes about twenty-five minutes, and there is a direct tram every ten minutes. Reference 111."
+    },
+    {
+      "id": "th-052",
+      "index": 51,
+      "from": {
+        "name": "Mira Chen",
+        "address": "mira.chen@example.com"
+      },
+      "to": [
+        {
+          "name": "Ada Moreau",
+          "address": "ada@example.com"
+        }
+      ],
+      "date": "2026-09-24T09:27:00.000Z",
+      "subject": "Re: Offsite planning 2027",
+      "bodyText": "Thanks everyone. I will post a short summary of the confirmed items and the remaining open decisions tomorrow."
+    }
+  ]
+}

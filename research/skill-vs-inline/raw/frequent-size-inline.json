@@ -1,0 +1,51 @@
+{
+  "runId": "frequent-size-inline",
+  "scenario": "frequent",
+  "variant": "size",
+  "arm": "inline",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create `src/parseSize.ts` exporting `parseSize(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `gb` = 1073741824, `mb` = 1048576, `kb` = 1024, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+  "usage": {
+    "input": 3521,
+    "output": 2166,
+    "cacheRead": 1152,
+    "cacheWrite": 0,
+    "reasoning": 1710,
+    "totalTokens": 6839,
+    "costTotal": 0.00183121
+  },
+  "iterations": 2,
+  "wallMs": 19493,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "fileExists": true,
+    "behavior": true,
+    "errorContract": true,
+    "namedExport": true,
+    "jsdocExample": true,
+    "styleRules": true
+  },
+  "detail": "",
+  "finalText": "Created `src/parseSize.ts` with the `parseSize` named export, runtime validation, unit handling, and JSDoc example in accordance with the project rules.",
+  "toolNames": [
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "write",
+      "arguments": {
+        "path": "src/parseSize.ts",
+        "content": "const UNITS: Readonly<Record<\"gb\" | \"mb\" | \"kb\", number>> = {\n  gb: 1073741824,\n  mb: 1048576,\n  kb: 1024,\n};\n\n/**\n * Parses a whitespace-separated size expression into bytes.\n * @example parseSize(\"1gb 512mb\") // 1610612736\n */\nexport function parseSize(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid size: input must be a string.\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed.length === 0) {\n    throw new RangeError(\"Invalid size: input must not be empty.\");\n  }\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    const match = /^(\\d+)(gb|mb|kb)$/.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid size: malformed token \"${token}\".`);\n    }\n\n    const amount = Number(match[1] ?? \"\");\n    if (!Number.isSafeInteger(amount) || amount <= 0) {\n      throw new RangeError(\n        `Invalid size: token \"${token}\" must be a positive integer.`,\n      );\n    }\n\n    const unit = match[2] as \"gb\" | \"mb\" | \"kb\";\n    const bytes = amount * UNITS[unit];\n    if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(total + bytes)) {\n      throw new RangeError(`Invalid size: token \"${token}\" is too large.`);\n    }\n    total += bytes;\n  }\n\n  return total;\n}\n"
+      },
+      "result": "Successfully wrote to src/parseSize.ts",
+      "isError": false,
+      "durationMs": 2
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

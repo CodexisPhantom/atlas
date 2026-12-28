@@ -1,0 +1,60 @@
+{
+  "runId": "rare-unused-training-skill",
+  "scenario": "rare-unused",
+  "variant": "training",
+  "arm": "skill",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+  "usage": {
+    "input": 354,
+    "output": 189,
+    "cacheRead": 3456,
+    "cacheWrite": 0,
+    "reasoning": 32,
+    "totalTokens": 3999,
+    "costTotal": 0.00017687
+  },
+  "iterations": 3,
+  "wallMs": 15360,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "answerExists": true,
+    "hasFacts": true,
+    "oneSentence": true
+  },
+  "detail": "Teacher training will be held on 21 August in room B204 and lasts two hours.",
+  "finalText": "Wrote the one-sentence summary to `answer.txt`.",
+  "toolNames": [
+    "read",
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "read",
+      "arguments": {
+        "path": "notes.md",
+        "offset": null,
+        "limit": null
+      },
+      "result": "Teacher training runs on 21 August in room B204 and lasts two hours.\n",
+      "isError": false,
+      "durationMs": 2
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "answer.txt",
+        "content": "Teacher training will be held on 21 August in room B204 and lasts two hours.\n"
+      },
+      "result": "Successfully wrote to answer.txt",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}
