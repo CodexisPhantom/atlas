@@ -42,6 +42,10 @@ export async function* streamGoogle(
   };
 
   let callCount = 0;
+  // Repeated on every chunk with running totals; the last one wins.
+  let usage:
+    | { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number }
+    | undefined;
 
   for await (const data of postSSE(
     `${config.baseUrl}/models/${encodeURIComponent(config.model)}:streamGenerateContent?alt=sse`,
@@ -55,6 +59,7 @@ export async function* streamGoogle(
 
     let chunk: {
       candidates?: { content?: { parts?: Part[] } }[];
+      usageMetadata?: typeof usage;
       error?: { message?: string };
     };
     try {
@@ -67,6 +72,8 @@ export async function* streamGoogle(
       yield aiError(chunk.error.message ?? "unknown provider error");
       return;
     }
+
+    usage = chunk.usageMetadata ?? usage;
 
     // Gemini sends each function call whole, in a single part.
     for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
@@ -83,6 +90,14 @@ export async function* streamGoogle(
         };
       }
     }
+  }
+
+  if (usage) {
+    yield {
+      type: "usage",
+      inputTokens: usage.promptTokenCount ?? 0,
+      outputTokens: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0),
+    };
   }
 }
 

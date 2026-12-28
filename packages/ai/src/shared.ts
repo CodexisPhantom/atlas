@@ -20,7 +20,9 @@ export type ToolDefinition = {
 export type StreamEvent =
   | { type: "text"; delta: string }
   | { type: "tool_call"; call: ToolCall }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** Tokens billed for one turn, sent once at the end when the provider reports them. */
+  | { type: "usage"; inputTokens: number; outputTokens: number };
 
 export type ProviderName = "openai" | "anthropic" | "google";
 

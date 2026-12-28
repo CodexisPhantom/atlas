@@ -2,6 +2,7 @@ import type { AIProvider, ChatMessage } from "@atlas/ai";
 import type { Database } from "@atlas/db";
 import { decryptSecret, encryptSecret } from "@atlas/db/secret";
 import {
+  mailAccounts,
   mailMessages,
   mailThreads,
   triageCategories,
@@ -22,6 +23,7 @@ import {
 import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
+import { metered } from "../metered";
 import type { MailPrivacyConfig } from "./privacy-config";
 
 /** Messages sent to the model, newest kept. */
@@ -208,8 +210,14 @@ export async function triageThread(
   threadId: string,
   { privacy, key }: TriageOptions,
 ): Promise<{ error: string | null }> {
-  const [thread] = await db.select().from(mailThreads).where(eq(mailThreads.id, threadId));
-  if (!thread) return { error: "Thread not found" };
+  const [found] = await db
+    .select({ thread: mailThreads, userId: mailAccounts.userId })
+    .from(mailThreads)
+    .innerJoin(mailAccounts, eq(mailAccounts.id, mailThreads.accountId))
+    .where(eq(mailThreads.id, threadId));
+  if (!found) return { error: "Thread not found" };
+  const { thread } = found;
+  const model = metered(ai, db, found.userId, "triage");
   const messages = await db
     .select()
     .from(mailMessages)
@@ -221,12 +229,12 @@ export async function triageThread(
     let summary: string | null;
     let sealedVault: string | undefined;
     if (privacy.content === "headers") {
-      result = parseVerdict(await ask(ai, systemFor(privacy), headersPrompt(thread.subject, recent), `mail:${threadId}`));
+      result = parseVerdict(await ask(model, systemFor(privacy), headersPrompt(thread.subject, recent), `mail:${threadId}`));
       summary = result.summary;
     } else {
       const vault = openVault(thread, key);
       const prompt = await pseudonymizedPrompt(thread.subject, recent, vault, privacy);
-      result = parseVerdict(await ask(ai, systemFor(privacy), prompt, `mail:${threadId}`));
+      result = parseVerdict(await ask(model, systemFor(privacy), prompt, `mail:${threadId}`));
       // Real values go back locally. A placeholder the vault does not know was invented by the
       // model: keep category and score but drop the summary, rather than store a sentence
       // with a hole or a made-up value.
