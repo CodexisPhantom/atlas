@@ -18,6 +18,14 @@ const SYSTEM_PROMPT =
   "becomes a proposal in the approval queue. You can create, list, read and edit " +
   "proposals; only the user approves or rejects them. Say so when you create or edit one.";
 
+/** The prompt includes the current time so the model can resolve relative dates and weekdays. */
+export function systemPrompt(now: Date = new Date()): string {
+  return (
+    `${SYSTEM_PROMPT} The current date and time is ${now.toISOString()}. ` +
+    "Use it to resolve relative dates and weekdays. Calendar times are ISO 8601."
+  );
+}
+
 /** A missing or foreign chat session is audited as a denial. */
 export async function assertOwnSession(db: Database, sessionId: string, userId: string) {
   const [found] = await db
@@ -58,8 +66,11 @@ async function loadMessages(db: Database, sessionId: string) {
 }
 
 /** Rebuilds the provider-neutral history, tool results included. */
-export function toHistory(messages: Awaited<ReturnType<typeof loadMessages>>): ChatMessage[] {
-  const history: ChatMessage[] = [{ role: "system", content: SYSTEM_PROMPT }];
+export function toHistory(
+  messages: Awaited<ReturnType<typeof loadMessages>>,
+  now: Date = new Date(),
+): ChatMessage[] {
+  const history: ChatMessage[] = [{ role: "system", content: systemPrompt(now) }];
   for (const message of messages) {
     if (message.role === "user") {
       history.push({ role: "user", content: message.content });

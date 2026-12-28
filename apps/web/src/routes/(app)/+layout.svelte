@@ -20,6 +20,7 @@
 		dashboard: 'Dashboard',
 		inbox: 'Inbox',
 		contacts: 'Contacts',
+		calendar: 'Calendar',
 		chat: 'Chat',
 		approvals: 'Approvals',
 		connectors: 'Connectors'
