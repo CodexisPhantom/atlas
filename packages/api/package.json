@@ -20,6 +20,8 @@
     "@orpc/zod": "catalog:",
     "drizzle-orm": "catalog:",
     "evlog": "catalog:",
+    "fast-xml-parser": "^5.12.2",
+    "ical.js": "^2.2.1",
     "imapflow": "^2.11.0",
     "mailparser": "^3.14.2",
     "nodemailer": "^10.4.0",
