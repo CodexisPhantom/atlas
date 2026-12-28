@@ -6,6 +6,7 @@
 	import ListChecksIcon from 'phosphor-svelte/lib/ListChecks';
 	import PlusIcon from 'phosphor-svelte/lib/Plus';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
+	import { calendarDateToInstant, resolveTimeZone, toDateKey } from '@atlas/api/time';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -17,16 +18,16 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
-	import { client, orpc } from '#lib/orpc.js';
+	import { orpc } from '#lib/orpc.js';
 	import { cn } from '#lib/utils.js';
 
 	type View = 'open' | 'completed';
 	type Priority = 'low' | 'medium' | 'high';
-	type Task = Awaited<ReturnType<typeof client.tasks.list>>[number];
 	const priorities: Priority[] = ['low', 'medium', 'high'];
 
 	const queryClient = useQueryClient();
 	const listKey = orpc.tasks.list.key();
+	const timeZone = resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 	let view = $state<View>('open');
 	let title = $state('');
@@ -57,11 +58,9 @@
 		onSettled: invalidate
 	}));
 
-	const actionError = $derived(
-		addMutation.error?.message ??
-			completeMutation.error?.message ??
-			reopenMutation.error?.message ??
-			null
+	const addError = $derived(addMutation.error?.message ?? null);
+	const listError = $derived(
+		completeMutation.error?.message ?? reopenMutation.error?.message ?? null
 	);
 
 	function addTask(event: SubmitEvent) {
@@ -76,10 +75,7 @@
 	}
 
 	function todayString() {
-		const today = new Date();
-		const month = String(today.getMonth() + 1).padStart(2, '0');
-		const day = String(today.getDate()).padStart(2, '0');
-		return `${today.getFullYear()}-${month}-${day}`;
+		return toDateKey(new Date(), timeZone);
 	}
 
 	const today = $derived(todayString());
@@ -91,8 +87,9 @@
 		new Intl.DateTimeFormat(undefined, {
 			weekday: 'short',
 			month: 'short',
-			day: 'numeric'
-		}).format(new Date(`${due}T00:00:00`));
+			day: 'numeric',
+			timeZone
+		}).format(calendarDateToInstant(due, timeZone));
 </script>
 
 {#snippet listSkeleton()}
@@ -141,11 +138,11 @@
 			<Card.Description>It appears in the open list right away.</Card.Description>
 		</Card.Header>
 		<Card.Content class="flex flex-col gap-4">
-			{#if actionError}
+			{#if addError}
 				<Alert.Root variant="destructive">
 					<WarningCircleIcon />
 					<Alert.Title>Task not saved</Alert.Title>
-					<Alert.Description>{actionError}</Alert.Description>
+					<Alert.Description>{addError}</Alert.Description>
 				</Alert.Root>
 			{/if}
 			<form onsubmit={addTask}>
@@ -211,6 +208,14 @@
 		</Card.Content>
 	</Card.Root>
 
+	{#if listError}
+		<Alert.Root variant="destructive">
+			<WarningCircleIcon />
+			<Alert.Title>Could not update task</Alert.Title>
+			<Alert.Description>{listError}</Alert.Description>
+		</Alert.Root>
+	{/if}
+
 	{#if tasksQuery.isError}
 		<Alert.Root variant="destructive">
 			<WarningCircleIcon />
@@ -271,7 +276,7 @@
 							<div class="flex min-w-0 flex-1 flex-col gap-1">
 								<span
 									class={cn(
-										'break-words',
+										'wrap-break-word',
 										task.status === 'completed'
 											? 'text-sm text-muted-foreground line-through'
 											: 'text-sm font-medium'

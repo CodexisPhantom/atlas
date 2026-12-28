@@ -46,9 +46,15 @@ export const calendarRouter = {
 
   /** Events mirrored from the caller's calendars in `[start, end)`, oldest first. */
   events: protectedProcedure
-    .input(z.object({ start: z.string().min(1).max(64), end: z.string().min(1).max(64) }))
+    .input(
+      z.object({
+        start: z.string().min(1).max(64),
+        end: z.string().min(1).max(64),
+        timeZone: z.string().max(100).optional(),
+      }),
+    )
     .handler(({ context, input }) => {
-      const range = parseCalendarEventRange(input.start, input.end);
+      const range = parseCalendarEventRange(input.start, input.end, input.timeZone);
       if ("error" in range) throw new ORPCError("BAD_REQUEST", { message: range.error });
       return listCalendarEvents(context.db, context.session.user.id, range);
     }),

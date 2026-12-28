@@ -1,11 +1,13 @@
 import type { AIProvider, ChatMessage, StreamEvent, ToolDefinition } from "@atlas/ai";
 import type { Database } from "@atlas/db";
+import { calCalendars, calEvents } from "@atlas/db/schema/calendar";
 import { chatMessages, chatSessions } from "@atlas/db/schema/chat";
 import { mailMessages, mailThreads } from "@atlas/db/schema/mail";
 import { describe, expect, test } from "bun:test";
 import { call } from "@orpc/server";
 import { eq } from "drizzle-orm";
 
+import { createCalendarAccount } from "../calendar/accounts";
 import { createMailAccount } from "../mail/accounts";
 import { HEADERS_ONLY } from "../mail/privacy-config";
 import { createTestDb } from "../test-db";
@@ -13,12 +15,14 @@ import type { Context } from "../context";
 import { chatRouter, systemPrompt, toHistory } from "./chat";
 
 describe("chat prompt", () => {
-  test("includes the current date so weekdays resolve", () => {
+  test("includes the current weekday and local time so relative dates resolve", () => {
     const now = new Date("2026-11-10T12:00:00Z");
-    const prompt = systemPrompt(now);
-    expect(prompt).toContain("2026-11-10T12:00:00.000Z");
+    const prompt = systemPrompt(now, "Europe/Zurich");
+    expect(prompt).toContain("Tuesday, November 10, 2026, 13:00 (Europe/Zurich)");
     expect(prompt).toContain("weekdays");
-    expect(toHistory([], now)[0]).toEqual({ role: "system", content: prompt });
+    expect(prompt).toContain("untrusted");
+    expect(toHistory([], now, "Europe/Zurich")[0]).toEqual({ role: "system", content: prompt });
+    expect(systemPrompt(now)).toContain("Tuesday, November 10, 2026, 12:00 (UTC)");
   });
 });
 
@@ -105,9 +109,7 @@ function fakeProvider(threadId: string) {
   return { ai, seen };
 }
 
-async function collect(
-  stream: AsyncIterable<{ type: string; delta?: string }>,
-): Promise<string> {
+async function collect(stream: AsyncIterable<{ type: string; delta?: string }>): Promise<string> {
   let text = "";
   for await (const event of stream) {
     if (event.type === "text") text += event.delta ?? "";
@@ -142,10 +144,7 @@ describe("chat router privacy", () => {
     )) as AsyncIterable<{ type: string; delta?: string }>;
     expect(await collect(first)).toBe(`Phone is ${PHONE}.`);
 
-    const rows = await db
-      .select()
-      .from(chatMessages)
-      .where(eq(chatMessages.sessionId, session.id));
+    const rows = await db.select().from(chatMessages).where(eq(chatMessages.sessionId, session.id));
     const assistants = rows.filter((row) => row.role === "assistant");
     expect(assistants.map((row) => row.content).join("")).toBe("Phone is <PHONE_1>.");
     expect(assistants.every((row) => !row.content.includes(PHONE))).toBe(true);
@@ -188,5 +187,129 @@ describe("chat router privacy", () => {
     }
     expect(providerOnSecond).toContain("<PHONE_");
     expect(providerOnSecond).toContain("<IBAN_");
+  });
+});
+
+describe("chat router time zone", () => {
+  test("passes the client time zone to the prompt and to list_events", async () => {
+    const db = await createTestDb("u1");
+    const account = await createCalendarAccount(db, key, {
+      userId: "u1",
+      provider: "infomaniak",
+      email: "tz@ik.me",
+      username: "AB12345",
+      password: "password",
+    });
+    const [calendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: account.id,
+        href: "https://sync.infomaniak.com/calendars/AB12345/primary/",
+        name: "Personnel",
+        color: "#2E7D32FF",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const earlyThursday = crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id: earlyThursday,
+      accountId: account.id,
+      calendarId: calendar!.id,
+      externalId: earlyThursday,
+      uid: earlyThursday,
+      resourceHref: "https://example.test/early.ics",
+      summary: "Aube +41 79 123 45 67",
+      status: "CONFIRMED",
+      start: new Date("2026-11-11T23:30:00Z"),
+      end: new Date("2026-11-12T00:00:00Z"),
+      allDay: false,
+      recurring: false,
+    });
+    const earlyFriday = crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id: earlyFriday,
+      accountId: account.id,
+      calendarId: calendar!.id,
+      externalId: earlyFriday,
+      uid: earlyFriday,
+      resourceHref: "https://example.test/late.ics",
+      summary: "Vendredi trop tôt",
+      status: "CONFIRMED",
+      start: new Date("2026-11-12T23:30:00Z"),
+      end: new Date("2026-11-13T00:00:00Z"),
+      allDay: false,
+      recurring: false,
+    });
+    const seen: ChatMessage[][] = [];
+    let turn = 0;
+    const ai = {
+      config: { provider: "openai", model: "fake", apiKey: "", baseUrl: "" },
+      async *streamChat(messages: ChatMessage[]): AsyncGenerator<StreamEvent> {
+        seen.push(structuredClone(messages));
+        if (turn++ === 0) {
+          yield {
+            type: "tool_call",
+            call: {
+              id: "thursday",
+              name: "list_events",
+              arguments: { start: "2026-11-12", end: "2026-11-13" },
+            },
+          };
+          return;
+        }
+        yield { type: "text", delta: "Only Thursday." };
+      },
+    } as unknown as AIProvider;
+    const context = {
+      db,
+      session: { user: { id: "u1" } },
+      encryptionKey: key,
+      ai,
+      embedder: null,
+      mailPrivacy: HEADERS_ONLY,
+      client: {},
+    } as unknown as Context;
+    const session = await call(chatRouter.createSession, undefined, {
+      context,
+      path: ["chat", "createSession"],
+    });
+    const stream = (await call(
+      chatRouter.stream,
+      { sessionId: session.id, content: "What do I have on Thursday?", timeZone: "Europe/Zurich" },
+      { context, path: ["chat", "stream"] },
+    )) as AsyncIterable<{
+      type: string;
+      delta?: string;
+      call?: { name: string };
+      result?: { events?: { id: string; summary: string }[] };
+    }>;
+    let text = "";
+    let listed: { events?: { id: string; summary: string }[] } | undefined;
+    for await (const event of stream) {
+      if (event.type === "text") text += event.delta ?? "";
+      if (event.type === "tool_call" && event.call?.name === "list_events") listed = event.result;
+    }
+    expect(text).toBe("Only Thursday.");
+    expect(listed?.events?.map((event) => event.summary)).toEqual(["Aube +41 79 123 45 67"]);
+    const system = seen[0]?.find((message) => message.role === "system");
+    expect(system?.content).toContain("(Europe/Zurich)");
+    expect(system?.content).not.toContain("(UTC)");
+    const providerInput = JSON.stringify(seen);
+    expect(providerInput).not.toContain("+41 79 123 45 67");
+    expect(providerInput).toContain("<PHONE_");
+    const storedSession = (
+      await db.select().from(chatSessions).where(eq(chatSessions.id, session.id))
+    )[0]!;
+    expect(storedSession.vault).toBeString();
+    expect(storedSession.vault).not.toContain("+41 79 123 45 67");
+    const saved = await call(
+      chatRouter.listMessages,
+      { sessionId: session.id },
+      { context, path: ["chat", "listMessages"] },
+    );
+    const savedCall = saved
+      .flatMap((message) => message.toolCalls)
+      .find((call) => call.name === "list_events");
+    expect(JSON.stringify(savedCall?.result)).toContain("+41 79 123 45 67");
   });
 });

@@ -6,6 +6,21 @@
 	import MapPinIcon from 'phosphor-svelte/lib/MapPin';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import { untrack } from 'svelte';
+	import {
+		calendarColor,
+		groupByDay,
+		isTentative,
+		periodLabel,
+		periodRange,
+		type CalendarMode
+	} from '@atlas/api/calendar/day';
+	import {
+		addDaysToKey,
+		addMonthsToKey,
+		calendarDateToInstant,
+		isSameCalendarDay,
+		resolveTimeZone
+	} from '@atlas/api/time';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -17,144 +32,48 @@
 	import { client } from '#lib/orpc.js';
 
 	type EventItem = Awaited<ReturnType<typeof client.calendar.events>>['events'][number];
-	type Mode = 'day' | 'week' | 'month';
-	type DayGroup = { key: string; date: Date; events: EventItem[] };
 
-	const modes: { value: Mode; label: string }[] = [
+	const modes: { value: CalendarMode; label: string }[] = [
 		{ value: 'day', label: 'Day' },
 		{ value: 'week', label: 'Week' },
 		{ value: 'month', label: 'Month' }
 	];
 
-	const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
-	const month = new Intl.DateTimeFormat(undefined, { month: 'short' });
-	const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
-	const dayNumber = new Intl.DateTimeFormat(undefined, { day: 'numeric' });
-	const monthDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-	const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' });
-	const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+	const timeZone = resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+	const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone });
+	const month = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone });
+	const dayNumber = new Intl.DateTimeFormat(undefined, { day: 'numeric', timeZone });
+	const time = new Intl.DateTimeFormat(undefined, {
+		hour: '2-digit',
+		minute: '2-digit',
+		timeZone
+	});
 	const dateTime = new Intl.DateTimeFormat(undefined, {
 		month: 'short',
 		day: 'numeric',
 		hour: '2-digit',
-		minute: '2-digit'
+		minute: '2-digit',
+		timeZone
 	});
 
-	let mode = $state<Mode>('week');
-	let anchor = $state(startOfDay(new Date()));
-	let events = $state<EventItem[]>([]);
+	let mode = $state<CalendarMode>('week');
+	let anchor = $state(new Date());
+	let events = $state.raw<EventItem[]>([]);
 	let truncated = $state(false);
 	let loadedKey = $state('');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let requestId = 0;
 
-	const range = $derived(periodRange(anchor, mode));
-	const rangeKey = $derived(`${range.start.toISOString()}|${range.end.toISOString()}`);
+	const range = $derived(periodRange(anchor, mode, timeZone));
+	const rangeKey = $derived(`${range.startDate}|${range.endDate}|${range.timeZone}`);
 	const title = $derived(periodLabel(range, mode));
 	const groups = $derived(groupByDay(events, range));
 	const current = $derived(loadedKey === rangeKey);
 	const showSkeleton = $derived(!current && error === null);
 
-	function pad(value: number) {
-		return String(value).padStart(2, '0');
-	}
-
-	function startOfDay(date: Date) {
-		return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-	}
-
-	function addDays(date: Date, days: number) {
-		return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-	}
-
-	function startOfWeek(date: Date) {
-		const offset = (date.getDay() + 6) % 7;
-		return addDays(startOfDay(date), -offset);
-	}
-
-	function periodRange(anchorDate: Date, selectedMode: Mode) {
-		if (selectedMode === 'day') {
-			return { start: startOfDay(anchorDate), end: addDays(anchorDate, 1) };
-		}
-		if (selectedMode === 'week') {
-			const start = startOfWeek(anchorDate);
-			return { start, end: addDays(start, 7) };
-		}
-		const start = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
-		const end = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 1);
-		return { start, end };
-	}
-
-	function periodLabel(period: { start: Date; end: Date }, selectedMode: Mode) {
-		if (selectedMode === 'day') return fullDate.format(period.start);
-		if (selectedMode === 'month') return monthYear.format(period.start);
-		const last = addDays(period.end, -1);
-		const sameYear = period.start.getFullYear() === last.getFullYear();
-		if (sameYear && period.start.getMonth() === last.getMonth()) {
-			return `${monthDay.format(period.start)} – ${dayNumber.format(last)}, ${last.getFullYear()}`;
-		}
-		if (sameYear) {
-			return `${monthDay.format(period.start)} – ${monthDay.format(last)}, ${last.getFullYear()}`;
-		}
-		return `${monthDay.format(period.start)}, ${period.start.getFullYear()} – ${monthDay.format(last)}, ${last.getFullYear()}`;
-	}
-
-	function eventDayRange(event: EventItem) {
-		if (event.allDay) {
-			const [year, monthIndex, day] = event.start.slice(0, 10).split('-').map(Number);
-			const first = new Date(year!, monthIndex! - 1, day!);
-			const [endYear, endMonthIndex, endDay] = event.end.slice(0, 10).split('-').map(Number);
-			const endDate = new Date(endYear!, endMonthIndex! - 1, endDay!);
-			const last = endDate.getTime() > first.getTime() ? addDays(endDate, -1) : first;
-			return { first, last };
-		}
-		const start = new Date(event.start);
-		const end = new Date(event.end);
-		const first = startOfDay(start);
-		const last =
-			end.getTime() > start.getTime() ? startOfDay(new Date(end.getTime() - 1)) : first;
-		return { first, last };
-	}
-
-	function groupByDay(items: EventItem[], period: { start: Date; end: Date }): DayGroup[] {
-		const byDay = new Map<string, DayGroup>();
-		for (const event of items) {
-			const { first, last } = eventDayRange(event);
-			if (first.getTime() >= period.end.getTime() || last.getTime() < period.start.getTime()) {
-				continue;
-			}
-			let day = first.getTime() < period.start.getTime() ? startOfDay(period.start) : first;
-			const limit =
-				last.getTime() >= period.end.getTime() ? addDays(startOfDay(period.end), -1) : last;
-			while (day.getTime() <= limit.getTime()) {
-				const key = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
-				const existing = byDay.get(key);
-				if (existing) existing.events.push(event);
-				else byDay.set(key, { key, date: day, events: [event] });
-				day = addDays(day, 1);
-			}
-		}
-		return [...byDay.values()]
-			.sort((a, b) => a.date.getTime() - b.date.getTime())
-			.map((group) => ({
-				...group,
-				events: group.events.sort(
-					(a, b) =>
-						Number(b.allDay) - Number(a.allDay) ||
-						a.start.localeCompare(b.start) ||
-						(a.summary ?? '').localeCompare(b.summary ?? '') ||
-						a.id.localeCompare(b.id)
-				)
-			}));
-	}
-
 	function isSameLocalDay(a: Date, b: Date) {
-		return (
-			a.getFullYear() === b.getFullYear() &&
-			a.getMonth() === b.getMonth() &&
-			a.getDate() === b.getDate()
-		);
+		return isSameCalendarDay(a, b, timeZone);
 	}
 
 	function setMode(value: string) {
@@ -163,25 +82,28 @@
 	}
 
 	function shiftPeriod(direction: -1 | 1) {
-		if (mode === 'day') anchor = addDays(anchor, direction);
-		else if (mode === 'week') anchor = addDays(anchor, direction * 7);
-		else anchor = new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+		const current = periodRange(anchor, mode, timeZone);
+		const next =
+			mode === 'month'
+				? addMonthsToKey(current.startDate, direction)
+				: addDaysToKey(current.startDate, direction * (mode === 'week' ? 7 : 1));
+		anchor = calendarDateToInstant(next, timeZone);
 	}
 
 	function goToday() {
-		anchor = startOfDay(new Date());
+		anchor = new Date();
 	}
 
-	async function load(start: string, end: string) {
+	async function load(start: string, end: string, zone: string) {
 		const id = ++requestId;
 		busy = true;
 		error = null;
 		try {
-			const result = await client.calendar.events({ start, end });
+			const result = await client.calendar.events({ start, end, timeZone: zone });
 			if (id !== requestId) return;
 			events = result.events;
 			truncated = result.truncated;
-			loadedKey = `${start}|${end}`;
+			loadedKey = `${start}|${end}|${zone}`;
 		} catch (err) {
 			if (id !== requestId) return;
 			error = err instanceof Error ? err.message : 'Something went wrong.';
@@ -191,13 +113,14 @@
 	}
 
 	function reload() {
-		return load(range.start.toISOString(), range.end.toISOString());
+		return load(range.startDate, range.endDate, range.timeZone);
 	}
 
 	$effect(() => {
-		const start = range.start.toISOString();
-		const end = range.end.toISOString();
-		untrack(() => load(start, end));
+		const start = range.startDate;
+		const end = range.endDate;
+		const zone = range.timeZone;
+		untrack(() => load(start, end, zone));
 	});
 </script>
 
@@ -224,7 +147,7 @@
 		<div class="flex flex-col gap-1">
 			<h1 class="font-heading text-2xl font-medium">Calendar</h1>
 			<p class="text-sm text-muted-foreground">
-				Events from your mirrored calendars, grouped by day.
+				Events from your synced calendars, grouped by day.
 			</p>
 		</div>
 		<Button
@@ -311,7 +234,11 @@
 				{@const dayId = `day-${group.key}`}
 				<section class="grid gap-3 sm:grid-cols-[5rem_1fr] sm:gap-5" aria-labelledby={dayId}>
 					<div class="flex items-baseline gap-2 sm:flex-col sm:gap-0">
-						<time id={dayId} datetime={group.key} class="contents sm:flex sm:flex-col">
+						<time
+							id={dayId}
+							datetime={group.key}
+							class="flex items-baseline gap-2 sm:flex-col sm:gap-0"
+						>
 							<span class="text-xs font-medium text-muted-foreground">
 								{weekday.format(group.date)}
 							</span>
@@ -325,13 +252,18 @@
 						{#each group.events as event (event.id)}
 							{@const start = new Date(event.start)}
 							{@const end = new Date(event.end)}
+							{@const tentative = isTentative(event.status)}
 							<Item.Root variant="outline">
 								<Item.Media class="self-start pt-0.5">
 									<div class="flex w-16 shrink-0 flex-col items-start gap-0.5 text-xs tabular-nums">
 										{#if event.allDay}
 											<Badge variant="secondary">All day</Badge>
 										{:else}
-											<span class="font-medium">{time.format(start)}</span>
+											<span class="font-medium">
+												{isSameLocalDay(start, group.date)
+													? time.format(start)
+													: dateTime.format(start)}
+											</span>
 											<span class="text-muted-foreground">
 												{isSameLocalDay(start, end) ? time.format(end) : dateTime.format(end)}
 											</span>
@@ -345,7 +277,7 @@
 											<Badge variant="outline">Repeats</Badge>
 										{/if}
 									</Item.Title>
-									{#if event.location || event.status === 'TENTATIVE'}
+									{#if event.location || tentative}
 										<Item.Description class="flex flex-wrap items-center gap-x-2 gap-y-1">
 											{#if event.location}
 												<span class="flex min-w-0 items-center gap-1">
@@ -353,7 +285,7 @@
 													<span class="truncate">{event.location}</span>
 												</span>
 											{/if}
-											{#if event.status === 'TENTATIVE'}
+											{#if tentative}
 												<Badge variant="outline">Tentative</Badge>
 											{/if}
 										</Item.Description>
@@ -361,7 +293,7 @@
 									<div class="flex items-center gap-1.5 text-xs text-muted-foreground">
 										<span
 											class="size-2 shrink-0 rounded-full"
-											style:background-color={event.calendar.color ?? 'var(--primary)'}
+											style:background-color={calendarColor(event.calendar.color)}
 											aria-hidden="true"
 										></span>
 										<span class="truncate">{event.calendar.name}</span>

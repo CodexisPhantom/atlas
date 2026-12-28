@@ -1,5 +1,14 @@
 import type { TaskPriority } from "@atlas/db/schema/tasks";
 
+import {
+  addDaysToKey,
+  addMonthsToKey,
+  DEFAULT_TIME_ZONE,
+  isValidDateKey,
+  resolveTimeZone,
+  toDateKey,
+} from "../time";
+
 const MONTHS: Record<string, number> = {
   january: 1,
   jan: 1,
@@ -53,45 +62,38 @@ const MONTH_PATTERN =
 const WEEKDAY_PATTERN =
   "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun";
 
+const SHORT_WEEKDAYS = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+
+const DATE_CONTEXT_WORDS = new Set([
+  "on",
+  "by",
+  "due",
+  "before",
+  "for",
+  "next",
+  "this",
+  "coming",
+  "from",
+  "until",
+  "till",
+  "starting",
+  "after",
+  "around",
+]);
+
 export type ParsedDueDate = { dueDate: string; index: number; length: number };
 
 /** Formats the UTC calendar date as `YYYY-MM-DD`. */
 export function formatDate(date: Date): string {
-  const year = date.getUTCFullYear();
-  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(date.getUTCDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return toDateKey(date, "UTC");
 }
 
 export function isValidDateString(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
+  return isValidDateKey(value);
 }
 
-function todayOf(now: Date): string {
-  return formatDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())));
-}
-
-function addDays(day: string, days: number): string {
-  const [year, month, date] = day.split("-").map(Number) as [number, number, number];
-  return formatDate(new Date(Date.UTC(year, month - 1, date + days)));
-}
-
-function addMonths(day: string, months: number): string {
-  const [year, month, date] = day.split("-").map(Number) as [number, number, number];
-  const targetIndex = month - 1 + months;
-  const targetYear = year + Math.floor(targetIndex / 12);
-  const targetMonth = ((targetIndex % 12) + 12) % 12;
-  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
-  return formatDate(
-    new Date(Date.UTC(targetYear, targetMonth, Math.min(date, lastDay))),
-  );
+function todayOf(now: Date, timeZone: string): string {
+  return toDateKey(now, resolveTimeZone(timeZone));
 }
 
 function resolveMonthDay(
@@ -122,26 +124,55 @@ function resolveMonthDay(
   return null;
 }
 
+type Candidate = ParsedDueDate & { strength: number };
+
+function hasDateContext(text: string, index: number): boolean {
+  const before = text.slice(0, index).trimEnd();
+  if (!before) return true;
+  if (/[,;:]$/.test(before) || before.endsWith("(") || before.endsWith("[")) return true;
+  const word = /([A-Za-z]+)$/.exec(before)?.[1]?.toLowerCase();
+  return word !== undefined && DATE_CONTEXT_WORDS.has(word);
+}
+
+function atClauseEnd(text: string, end: number): boolean {
+  const after = text.slice(end);
+  return /^\s*$/.test(after) || /^\s*[,;.!?)\]]/.test(after);
+}
+
 function collectMatches(
   text: string,
   pattern: RegExp,
-  resolve: (match: RegExpExecArray) => string | null,
-  out: ParsedDueDate[],
+  resolve: (match: RegExpExecArray) => { dueDate: string; strength?: number } | string | null,
+  out: Candidate[],
 ) {
   for (const match of text.matchAll(pattern)) {
-    const dueDate = resolve(match);
-    if (!dueDate) continue;
-    out.push({ dueDate, index: match.index, length: match[0].length });
+    const resolved = resolve(match);
+    if (!resolved) continue;
+    const parsed =
+      typeof resolved === "string"
+        ? { dueDate: resolved, strength: 2 }
+        : { strength: 2, ...resolved };
+    out.push({
+      dueDate: parsed.dueDate,
+      index: match.index,
+      length: match[0].length,
+      strength: parsed.strength,
+    });
   }
 }
 
 /**
  * Finds the first date expression in a sentence and resolves it against `now` as a calendar
- * date in UTC. Supports ISO dates, weekdays, today/tomorrow, "in N days", month names.
+ * date in `timeZone`. Supports ISO dates, weekdays, today/tomorrow, "in N days", month names.
+ * "next <weekday>" means the coming weekday; it adds a week only when that weekday is today.
  */
-export function extractDueDate(text: string, now = new Date()): ParsedDueDate | null {
-  const today = todayOf(now);
-  const candidates: ParsedDueDate[] = [];
+export function extractDueDate(
+  text: string,
+  now = new Date(),
+  timeZone = DEFAULT_TIME_ZONE,
+): ParsedDueDate | null {
+  const today = todayOf(now, timeZone);
+  const candidates: Candidate[] = [];
 
   collectMatches(
     text,
@@ -155,34 +186,58 @@ export function extractDueDate(text: string, now = new Date()): ParsedDueDate | 
     (match) => {
       const amount = Number(match[1]);
       const unit = match[2]!.toLowerCase();
-      if (unit.startsWith("day")) return addDays(today, amount);
-      if (unit.startsWith("week")) return addDays(today, amount * 7);
-      return addMonths(today, amount);
+      if (unit.startsWith("day")) return addDaysToKey(today, amount);
+      if (unit.startsWith("week")) return addDaysToKey(today, amount * 7);
+      return addMonthsToKey(today, amount);
     },
     candidates,
   );
   collectMatches(
     text,
-    new RegExp(`\\b(${MONTH_PATTERN})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "gi"),
-    (match) =>
-      resolveMonthDay(
-        match[1]!,
+    new RegExp(
+      `\\b(${MONTH_PATTERN})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?![\\s]*(?:days?|weeks?|months?|hours?|minutes?|years?|miles?|km)\\b)(?:,?\\s+(\\d{4}))?\\b`,
+      "gi",
+    ),
+    (match) => {
+      const monthToken = match[1]!;
+      if (
+        monthToken.toLowerCase() === "may" &&
+        !/[A-Z]/.test(monthToken) &&
+        !hasDateContext(text, match.index)
+      ) {
+        return null;
+      }
+      return resolveMonthDay(
+        monthToken,
         Number(match[2]),
         match[3] ? Number(match[3]) : undefined,
         today,
-      ),
+      );
+    },
     candidates,
   );
   collectMatches(
     text,
-    new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_PATTERN})(?:,?\\s+(\\d{4}))?\\b`, "gi"),
-    (match) =>
-      resolveMonthDay(
-        match[2]!,
+    new RegExp(
+      `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_PATTERN})(?:,?\\s+(\\d{4}))?\\b`,
+      "gi",
+    ),
+    (match) => {
+      const monthToken = match[2]!;
+      if (
+        monthToken.toLowerCase() === "may" &&
+        !/[A-Z]/.test(monthToken) &&
+        !hasDateContext(text, match.index)
+      ) {
+        return null;
+      }
+      return resolveMonthDay(
+        monthToken,
         Number(match[1]),
         match[3] ? Number(match[3]) : undefined,
         today,
-      ),
+      );
+    },
     candidates,
   );
   collectMatches(
@@ -190,8 +245,8 @@ export function extractDueDate(text: string, now = new Date()): ParsedDueDate | 
     /\b(today|tonight|tomorrow|tmrw|yesterday)\b/gi,
     (match) => {
       const word = match[1]!.toLowerCase();
-      if (word === "tomorrow" || word === "tmrw") return addDays(today, 1);
-      if (word === "yesterday") return addDays(today, -1);
+      if (word === "tomorrow" || word === "tmrw") return addDaysToKey(today, 1);
+      if (word === "yesterday") return addDaysToKey(today, -1);
       return today;
     },
     candidates,
@@ -201,12 +256,20 @@ export function extractDueDate(text: string, now = new Date()): ParsedDueDate | 
     new RegExp(`\\b(?:(next|this|coming)\\s+)?(${WEEKDAY_PATTERN})\\b`, "gi"),
     (match) => {
       const modifier = match[1]?.toLowerCase();
-      const target = WEEKDAYS[match[2]!.toLowerCase()]!;
+      const rawToken = match[2]!;
+      const token = rawToken.toLowerCase();
+      const ambiguous = SHORT_WEEKDAYS.has(token) && !modifier;
+      const capitalizedAbbreviation =
+        /^[A-Z]/.test(rawToken) && atClauseEnd(text, match.index + match[0].length);
+      if (ambiguous && !hasDateContext(text, match.index) && !capitalizedAbbreviation) {
+        return null;
+      }
+      const target = WEEKDAYS[token]!;
       const [year, month, day] = today.split("-").map(Number) as [number, number, number];
       const current = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
       let diff = (target - current + 7) % 7;
       if (modifier === "next" && diff === 0) diff = 7;
-      return addDays(today, diff);
+      return { dueDate: addDaysToKey(today, diff), strength: ambiguous ? 1 : 2 };
     },
     candidates,
   );
@@ -215,18 +278,23 @@ export function extractDueDate(text: string, now = new Date()): ParsedDueDate | 
     /\b(next|coming)\s+(week|month)\b/gi,
     (match) => {
       const unit = match[2]!.toLowerCase();
-      return unit === "week" ? addDays(today, 7) : addMonths(today, 1);
+      return unit === "week" ? addDaysToKey(today, 7) : addMonthsToKey(today, 1);
     },
     candidates,
   );
 
-  candidates.sort((a, b) => a.index - b.index || b.length - a.length);
-  return candidates[0] ?? null;
+  candidates.sort((a, b) => b.strength - a.strength || a.index - b.index || b.length - a.length);
+  const best = candidates[0];
+  return best ? { dueDate: best.dueDate, index: best.index, length: best.length } : null;
 }
 
 /** Reads a due date from a phrase such as `Friday`, `tomorrow` or `2027-01-01`. */
-export function parseDueDate(text: string, now = new Date()): string | null {
-  return extractDueDate(text.trim(), now)?.dueDate ?? null;
+export function parseDueDate(
+  text: string,
+  now = new Date(),
+  timeZone = DEFAULT_TIME_ZONE,
+): string | null {
+  return extractDueDate(text.trim(), now, timeZone)?.dueDate ?? null;
 }
 
 export type ParsedPriority = { priority: TaskPriority; index: number; length: number };
@@ -271,10 +339,21 @@ export function parsePriority(text: string): TaskPriority | null {
   return extractPriority(text)?.priority ?? null;
 }
 
-function removeSpans(text: string, spans: { index: number; length: number }[]): string {
+const DUE_PREPOSITION = /\b(?:on|by|due|before|for|at)\s+$/i;
+const PRIORITY_PREPOSITION = /\b(?:with|at)\s+$/i;
+
+type Span = { index: number; length: number; preposition?: RegExp };
+
+function removeSpans(text: string, spans: Span[]): string {
   let result = text;
   for (const span of [...spans].sort((a, b) => b.index - a.index)) {
-    result = `${result.slice(0, span.index)} ${result.slice(span.index + span.length)}`;
+    let start = span.index;
+    if (span.preposition) {
+      const prefix = result.slice(0, start);
+      const prep = span.preposition.exec(prefix);
+      if (prep) start = prep.index;
+    }
+    result = `${result.slice(0, start)} ${result.slice(span.index + span.length)}`;
   }
   return result;
 }
@@ -300,16 +379,17 @@ function trimPunctuation(text: string): string {
 export function parseTaskSentence(
   sentence: string,
   now = new Date(),
+  timeZone = DEFAULT_TIME_ZONE,
 ): { title: string; priority: TaskPriority; dueDate: string | null } {
   const original = sentence.replace(/\s+/g, " ").trim();
   const prioritySpan = extractPriority(original);
-  const dueSpan = extractDueDate(original, now);
+  const dueSpan = extractDueDate(original, now, timeZone);
 
-  const spans: { index: number; length: number }[] = [];
-  if (prioritySpan) spans.push(prioritySpan);
-  if (dueSpan) spans.push(dueSpan);
+  const spans: Span[] = [];
+  if (prioritySpan) spans.push({ ...prioritySpan, preposition: PRIORITY_PREPOSITION });
+  if (dueSpan) spans.push({ ...dueSpan, preposition: DUE_PREPOSITION });
 
-  let title = removeSpans(original, spans);
+  let title = removeSpans(original, spans).replace(/\s+/g, " ");
   title = trimPunctuation(title);
   if (dueSpan) {
     title = title
@@ -329,7 +409,7 @@ export function parseTaskSentence(
   title = title.charAt(0).toUpperCase() + title.slice(1);
 
   return {
-    title: title.slice(0, 500),
+    title,
     priority: prioritySpan?.priority ?? "medium",
     dueDate: dueSpan?.dueDate ?? null,
   };

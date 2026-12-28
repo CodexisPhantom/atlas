@@ -13,7 +13,13 @@ export type Tool = {
   restoreText?(text: string): string;
 };
 
-export type ToolContext = { db: Database; userId: string; sessionId: string };
+export type ToolContext = {
+  db: Database;
+  userId: string;
+  sessionId: string;
+  /** IANA time zone of the user's client. Tools default to UTC when absent. */
+  timeZone?: string;
+};
 
 /** Tool context with the registry that owns the capability, so tools can create proposals. */
 export type CapabilityContext = ToolContext & { registry: CapabilityRegistry };
