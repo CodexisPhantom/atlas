@@ -2,7 +2,7 @@ import type { Database } from "@atlas/db";
 import { call } from "@orpc/server";
 import { beforeAll, describe, expect, test } from "bun:test";
 
-import { decide, executeProposal } from "../approvals/service";
+import { decide, executeProposal, getProposal } from "../approvals/service";
 import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
 import { createChatTools, type Tool } from "../chat/tools";
 import type { Context } from "../context";
@@ -230,9 +230,10 @@ describe("task capability", () => {
 
   test("the approvals router approves a task proposal and creates it", async () => {
     const proposal = await run("create_task", { title: "Router approved" });
+    const stored = await getProposal(db, proposal.id, userId);
     const approved = await call(
       approvalsRouter.approve,
-      { id: proposal.id },
+      { id: proposal.id, updatedAt: stored.updatedAt },
       { context: context(), path: ["approvals", "approve"] },
     );
     expect(approved).toMatchObject({

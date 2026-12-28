@@ -12,6 +12,7 @@ import {
   UnknownProposalTypeError,
 } from "../approvals/service";
 import { prepareEmail } from "../mail/proposal";
+import { hasUnresolvedPlaceholder } from "../mail/instructions";
 
 export type { Tool } from "../capabilities/types";
 
@@ -84,6 +85,9 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         if (!actionType || !summary) return { error: "actionType and summary must be strings" };
         let payload = asObject(args.payload) ?? {};
         if (actionType === "send_email") {
+          if (hasUnresolvedPlaceholder(summary)) {
+            return { error: "The summary contains an unresolved placeholder." };
+          }
           const email = await prepareEmail(db, userId, payload);
           if ("error" in email) return email;
           payload = email.payload;
@@ -173,10 +177,16 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         const summary = asString(args.summary);
         let payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
-        if (payload && (await getProposal(db, id, userId, "chat")).actionType === "send_email") {
-          const email = await prepareEmail(db, userId, payload);
-          if ("error" in email) return email;
-          payload = email.payload;
+        const existing = await getProposal(db, id, userId, "chat");
+        if (existing.actionType === "send_email") {
+          if (summary && hasUnresolvedPlaceholder(summary)) {
+            return { error: "The summary contains an unresolved placeholder." };
+          }
+          if (payload) {
+            const email = await prepareEmail(db, userId, payload);
+            if ("error" in email) return email;
+            payload = email.payload;
+          }
         }
         return await view(
           registry,
