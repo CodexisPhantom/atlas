@@ -10,6 +10,8 @@ export const calPresets: Record<CalProvider, { serverUrl: string }> = {
 export type CalDavConnectionConfig = {
   serverUrl: string;
   auth: { username: string; password: string };
+  /** Tests only: permits an http:// server URL for the local fake server. */
+  allowInsecureHttp?: boolean;
 };
 
 export type CalendarDateRange = { start: Date; end: Date };
@@ -71,9 +73,14 @@ export type CreatedCalDavEvent = {
   event: CalDavEvent;
 };
 
+export type CalDavFetchResult = {
+  events: CalDavEvent[];
+  failedResources: number;
+};
+
 export interface CalDavConnector {
   listCalendars(): Promise<CalDavCalendar[]>;
-  fetchEvents(calendarHref: string, range: CalendarDateRange): Promise<CalDavEvent[]>;
+  fetchEvents(calendarHref: string, range: CalendarDateRange): Promise<CalDavFetchResult>;
   createEvent(calendarHref: string, event: NewCalDavEvent): Promise<CreatedCalDavEvent>;
   close(): Promise<void>;
 }
@@ -130,6 +137,9 @@ function textOf(value: unknown): string | undefined {
 }
 
 function parseMultistatus(xml: string): DavResponse[] {
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(xml)) {
+    throw new Error("CalDAV XML response contains a disallowed declaration");
+  }
   const parsed = asRecord(parser.parse(xml) as unknown);
   const multistatus = asRecord(parsed.multistatus);
   const responses: DavResponse[] = [];
@@ -141,7 +151,7 @@ function parseMultistatus(xml: string): DavResponse[] {
     for (const rawPropstat of asArray(response.propstat)) {
       const propstat = asRecord(rawPropstat);
       const status = textOf(propstat.status);
-      if (status && !/\s2\d\d(?:\s|$)/.test(status)) continue;
+      if (!status || !/(?:^|\s)2\d\d(?:\s|$)/.test(status)) continue;
       Object.assign(props, asRecord(propstat.prop));
     }
     responses.push({ href, props });
@@ -149,8 +159,23 @@ function parseMultistatus(xml: string): DavResponse[] {
   return responses;
 }
 
-function resolveHref(href: string, base: string, collection = false): string {
-  const url = new URL(href, base);
+function assertAllowedUrl(url: URL, serverOrigin: string): void {
+  if (url.origin !== serverOrigin) {
+    throw new Error("CalDAV href or request leaves the configured server origin");
+  }
+  if (url.username || url.password) {
+    throw new Error("CalDAV href must not include credentials");
+  }
+}
+
+function resolveHref(href: string, base: string, serverOrigin: string, collection = false): string {
+  let url: URL;
+  try {
+    url = new URL(href, base);
+  } catch {
+    throw new Error("CalDAV response contained an invalid href");
+  }
+  assertAllowedUrl(url, serverOrigin);
   if (collection && !url.pathname.endsWith("/")) url.pathname += "/";
   return url.href;
 }
@@ -160,6 +185,10 @@ const PROPFIND_HEAD =
 const PROPFIND_TAIL = "</d:prop></d:propfind>";
 
 const propfind = (props: string) => `${PROPFIND_HEAD}${props}${PROPFIND_TAIL}`;
+
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const MAX_ERROR_BYTES = 64 * 1024;
+const MAX_EXPANDED_OCCURRENCES = 100_000;
 
 function calDavTime(date: Date): string {
   return date
@@ -174,20 +203,90 @@ function mailtoAddress(value: unknown): string | undefined {
   return address || undefined;
 }
 
-function timeToDate(time: ICAL.Time): Date {
-  if (time.isDate || time.zone.tzid === "floating") {
-    return new Date(
-      Date.UTC(
-        time.year,
-        time.month - 1,
-        time.day,
-        time.isDate ? 0 : time.hour,
-        time.isDate ? 0 : time.minute,
-        time.isDate ? 0 : time.second,
-      ),
-    );
+const timeZoneFormatters = new Map<string, Intl.DateTimeFormat | null>();
+
+function timeZoneFormatter(tzid: string): Intl.DateTimeFormat | null {
+  if (timeZoneFormatters.has(tzid)) return timeZoneFormatters.get(tzid) ?? null;
+  let formatter: Intl.DateTimeFormat | null = null;
+  try {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: tzid,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    formatter.formatToParts(new Date(0));
+  } catch {
+    formatter = null;
   }
-  return new Date(time.toUnixTime() * 1000);
+  timeZoneFormatters.set(tzid, formatter);
+  return formatter;
+}
+
+function timeZoneOffsetMs(utcMs: number, formatter: Intl.DateTimeFormat): number {
+  let year = 1970;
+  let month = 1;
+  let day = 1;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const part of formatter.formatToParts(new Date(utcMs))) {
+    if (part.type === "year") year = Number(part.value);
+    else if (part.type === "month") month = Number(part.value);
+    else if (part.type === "day") day = Number(part.value);
+    else if (part.type === "hour") hour = Number(part.value);
+    else if (part.type === "minute") minute = Number(part.value);
+    else if (part.type === "second") second = Number(part.value);
+  }
+  return Date.UTC(year, month - 1, day, hour, minute, second) - utcMs;
+}
+
+function wallClockToUtc(
+  time: ICAL.Time,
+  formatter: Intl.DateTimeFormat,
+): Date {
+  const guess = Date.UTC(
+    time.year,
+    time.month - 1,
+    time.day,
+    time.hour,
+    time.minute,
+    time.second,
+  );
+  const firstOffset = timeZoneOffsetMs(guess, formatter);
+  let actual = guess - firstOffset;
+  const secondOffset = timeZoneOffsetMs(actual, formatter);
+  if (secondOffset !== firstOffset) actual = guess - secondOffset;
+  return new Date(actual);
+}
+
+function timeToDate(time: ICAL.Time, tzid?: string): Date {
+  if (time.isDate) {
+    return new Date(Date.UTC(time.year, time.month - 1, time.day));
+  }
+  if (time.zone.tzid !== "floating") {
+    return new Date(time.toUnixTime() * 1000);
+  }
+  const formatter = tzid ? timeZoneFormatter(tzid) : null;
+  if (formatter) return wallClockToUtc(time, formatter);
+  return new Date(
+    Date.UTC(
+      time.year,
+      time.month - 1,
+      time.day,
+      time.hour,
+      time.minute,
+      time.second,
+    ),
+  );
+}
+
+function isoOf(time: ICAL.Time, tzid?: string): string {
+  return timeToDate(time, tzid).toISOString();
 }
 
 function textOrUndefined(value: unknown): string | undefined {
@@ -232,18 +331,21 @@ function eventFields(source: ICAL.Event) {
 
 type EventTiming = {
   resourceHref: string;
+  fallbackUid: string;
   recurrenceId?: string;
   startTime: ICAL.Time;
   endTime: ICAL.Time;
+  startTzid?: string;
+  endTzid?: string;
   recurring: boolean;
 };
 
 function toCalDavEvent(source: ICAL.Event, timing: EventTiming): CalDavEvent {
-  const start = timeToDate(timing.startTime);
-  const end = timeToDate(timing.endTime);
+  const start = timeToDate(timing.startTime, timing.startTzid);
+  const end = timeToDate(timing.endTime, timing.endTzid);
   const fields = eventFields(source);
   return {
-    uid: source.uid || timing.resourceHref,
+    uid: source.uid || timing.fallbackUid,
     ...(timing.recurrenceId ? { recurrenceId: timing.recurrenceId } : {}),
     resourceHref: timing.resourceHref,
     summary: fields.summary,
@@ -266,52 +368,84 @@ function overlaps(start: Date, end: Date, range: CalendarDateRange): boolean {
   return end.getTime() > range.start.getTime() && start.getTime() < range.end.getTime();
 }
 
-const MAX_EXPANDED_OCCURRENCES = 50_000;
+type ParsedEvent = {
+  event: ICAL.Event;
+  resourceHref: string;
+  fallbackUid: string;
+  startTzid?: string;
+  endTzid?: string;
+  recurrenceTzid?: string;
+};
+
+function tzidOfProperty(component: ICAL.Component, name: string): string | undefined {
+  const value = component.getFirstProperty(name)?.getParameter("tzid");
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
 
 function expandEvent(
-  master: ICAL.Event,
-  resourceHref: string,
+  master: ParsedEvent,
+  exceptionsByKey: Map<string, ParsedEvent>,
   range: CalendarDateRange,
 ): CalDavEvent[] {
-  if (!master.isRecurring()) {
-    const start = master.startDate;
-    const end = master.endDate;
-    if (!overlaps(timeToDate(start), timeToDate(end), range)) return [];
+  const masterEvent = master.event;
+  if (!masterEvent.isRecurring()) {
+    const start = masterEvent.startDate;
+    const end = masterEvent.endDate;
+    if (
+      !overlaps(
+        timeToDate(start, master.startTzid),
+        timeToDate(end, master.endTzid),
+        range,
+      )
+    ) {
+      return [];
+    }
     return [
-      toCalDavEvent(master, {
-        resourceHref,
+      toCalDavEvent(masterEvent, {
+        resourceHref: master.resourceHref,
+        fallbackUid: master.fallbackUid,
         startTime: start,
         endTime: end,
+        startTzid: master.startTzid,
+        endTzid: master.endTzid,
         recurring: false,
       }),
     ];
   }
 
   const events: CalDavEvent[] = [];
-  const iterator = master.iterator();
+  const exceptionKeys = new Set(exceptionsByKey.keys());
+  const iterator = masterEvent.iterator();
   let visited = 0;
   for (let next = iterator.next(); next; next = iterator.next()) {
-    if (++visited > MAX_EXPANDED_OCCURRENCES) break;
-    // Occurrences are ordered by their original start; later ones cannot overlap the range.
-    if (timeToDate(next).getTime() >= range.end.getTime()) break;
-    const details = master.getOccurrenceDetails(next);
-    const start = timeToDate(details.startDate);
-    const end = timeToDate(details.endDate);
+    if (++visited > MAX_EXPANDED_OCCURRENCES) {
+      throw new Error(
+        `CalDAV recurrence expansion exceeded ${MAX_EXPANDED_OCCURRENCES} occurrences for ${master.resourceHref}`,
+      );
+    }
+    const slotStart = timeToDate(next, master.startTzid);
+    if (slotStart.getTime() >= range.end.getTime()) break;
+    const slotKey = slotStart.toISOString();
+    if (exceptionKeys.has(slotKey)) continue;
+    const details = masterEvent.getOccurrenceDetails(next);
+    const start = timeToDate(details.startDate, master.startTzid);
+    const end = timeToDate(details.endDate, master.endTzid);
     if (!overlaps(start, end, range)) continue;
     events.push(
-      toCalDavEvent(details.item, {
-        resourceHref,
-        recurrenceId: timeToDate(details.recurrenceId).toISOString(),
+      toCalDavEvent(masterEvent, {
+        resourceHref: master.resourceHref,
+        fallbackUid: master.fallbackUid,
+        recurrenceId: isoOf(details.recurrenceId, master.startTzid),
         startTime: details.startDate,
         endTime: details.endDate,
+        startTzid: master.startTzid,
+        endTzid: master.endTzid,
         recurring: true,
       }),
     );
   }
   return events;
 }
-
-type ParsedEvent = { event: ICAL.Event; resourceHref: string };
 
 function expandResource(
   ics: string,
@@ -321,61 +455,66 @@ function expandResource(
   const component = new ICAL.Component(ICAL.parse(ics));
   const parsed: ParsedEvent[] = component
     .getAllSubcomponents("vevent")
-    .map((vevent) => ({ event: new ICAL.Event(vevent), resourceHref }));
+    .map((vevent, index) => {
+      const startTzid =
+        tzidOfProperty(vevent, "dtstart") ?? tzidOfProperty(vevent, "recurrence-id");
+      return {
+        event: new ICAL.Event(vevent),
+        resourceHref,
+        fallbackUid: `${resourceHref}#${index + 1}`,
+        startTzid,
+        endTzid:
+          tzidOfProperty(vevent, "dtend") ??
+          startTzid ??
+          tzidOfProperty(vevent, "recurrence-id"),
+        recurrenceTzid:
+          tzidOfProperty(vevent, "recurrence-id") ?? tzidOfProperty(vevent, "dtstart"),
+      };
+    });
   const groups = new Map<string, ParsedEvent[]>();
-  for (const entry of parsed) {
-    const key = entry.event.uid;
+  parsed.forEach((entry, index) => {
+    const uid = typeof entry.event.uid === "string" ? entry.event.uid.trim() : "";
+    const key = uid ? `uid:${uid}` : `no-uid:${index}`;
     const list = groups.get(key);
     if (list) list.push(entry);
     else groups.set(key, [entry]);
-  }
+  });
 
   const events: CalDavEvent[] = [];
   for (const group of groups.values()) {
     const master = group.find((entry) => !entry.event.isRecurrenceException());
     const exceptions = group.filter((entry) => entry.event.isRecurrenceException());
-    if (master) {
-      for (const exception of exceptions) {
-        try {
-          master.event.relateException(exception.event);
-        } catch {
-          // A mismatched exception is still mirrored on its own.
-        }
+    const exceptionsByKey = new Map<string, ParsedEvent>();
+    for (const exception of exceptions) {
+      const recurrenceId = exception.event.recurrenceId;
+      if (!recurrenceId) continue;
+      exceptionsByKey.set(isoOf(recurrenceId, exception.recurrenceTzid), exception);
+    }
+    if (master) events.push(...expandEvent(master, exceptionsByKey, range));
+    for (const [key, exception] of exceptionsByKey) {
+      const start = exception.event.startDate;
+      const end = exception.event.endDate;
+      if (
+        !overlaps(
+          timeToDate(start, exception.startTzid),
+          timeToDate(end, exception.endTzid),
+          range,
+        )
+      ) {
+        continue;
       }
-      events.push(...expandEvent(master.event, master.resourceHref, range));
-      if (!master.event.isRecurring()) {
-        for (const exception of exceptions) {
-          const start = exception.event.startDate;
-          const end = exception.event.endDate;
-          if (!overlaps(timeToDate(start), timeToDate(end), range)) continue;
-          const recurrenceId = timeToDate(exception.event.recurrenceId).toISOString();
-          events.push(
-            toCalDavEvent(exception.event, {
-              resourceHref: exception.resourceHref,
-              recurrenceId,
-              startTime: start,
-              endTime: end,
-              recurring: true,
-            }),
-          );
-        }
-      }
-    } else {
-      for (const exception of exceptions) {
-        const start = exception.event.startDate;
-        const end = exception.event.endDate;
-        if (!overlaps(timeToDate(start), timeToDate(end), range)) continue;
-        const recurrenceId = timeToDate(exception.event.recurrenceId).toISOString();
-        events.push(
-          toCalDavEvent(exception.event, {
-            resourceHref: exception.resourceHref,
-            recurrenceId,
-            startTime: start,
-            endTime: end,
-            recurring: true,
-          }),
-        );
-      }
+      events.push(
+        toCalDavEvent(exception.event, {
+          resourceHref: exception.resourceHref,
+          fallbackUid: exception.fallbackUid,
+          recurrenceId: key,
+          startTime: start,
+          endTime: end,
+          startTzid: exception.startTzid,
+          endTzid: exception.endTzid,
+          recurring: true,
+        }),
+      );
     }
   }
   return events;
@@ -387,10 +526,25 @@ function inputDate(value: Date | string): Date {
   return date;
 }
 
-function buildEventIcs(input: NewCalDavEvent, uid: string): string {
-  const start = inputDate(input.start);
-  const end = inputDate(input.end);
+function dateOnlyUtc(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function normalizeEventTimes(input: NewCalDavEvent): { start: Date; end: Date } {
+  const rawStart = inputDate(input.start);
+  const rawEnd = inputDate(input.end);
+  if (rawEnd.getTime() <= rawStart.getTime()) throw new Error("Event end must be after start");
+  const start = input.allDay ? dateOnlyUtc(rawStart) : rawStart;
+  const end = input.allDay ? dateOnlyUtc(rawEnd) : rawEnd;
   if (end.getTime() <= start.getTime()) throw new Error("Event end must be after start");
+  return { start, end };
+}
+
+function buildEventIcs(input: NewCalDavEvent, uid: string): string {
+  const { start, end } = normalizeEventTimes(input);
+  const summary = input.summary.trim();
+  const description = input.description?.trim();
+  const location = input.location?.trim();
 
   const calendar = new ICAL.Component(["vcalendar", [], []]);
   calendar.addPropertyWithValue("version", "2.0");
@@ -419,9 +573,9 @@ function buildEventIcs(input: NewCalDavEvent, uid: string): string {
     event.addPropertyWithValue("dtstart", ICAL.Time.fromJSDate(start, true));
     event.addPropertyWithValue("dtend", ICAL.Time.fromJSDate(end, true));
   }
-  event.addPropertyWithValue("summary", input.summary);
-  if (input.description?.trim()) event.addPropertyWithValue("description", input.description);
-  if (input.location?.trim()) event.addPropertyWithValue("location", input.location);
+  event.addPropertyWithValue("summary", summary);
+  if (description) event.addPropertyWithValue("description", description);
+  if (location) event.addPropertyWithValue("location", location);
   for (const attendee of input.attendees ?? []) {
     const email = attendee.email.trim();
     if (!email) continue;
@@ -442,9 +596,7 @@ function createdEventFromInput(
   resourceHref: string,
   etag?: string,
 ): CreatedCalDavEvent {
-  const start = inputDate(input.start);
-  const end = inputDate(input.end);
-  if (end.getTime() <= start.getTime()) throw new Error("Event end must be after start");
+  const { start, end } = normalizeEventTimes(input);
   const attendees: CalDavAttendee[] = [];
   for (const attendee of input.attendees ?? []) {
     const email = attendee.email.trim();
@@ -457,15 +609,15 @@ function createdEventFromInput(
       status: "NEEDS-ACTION",
     });
   }
-  const summary = textOrUndefined(input.summary);
-  const description = textOrUndefined(input.description);
-  const location = textOrUndefined(input.location);
+  const summary = input.summary.trim();
+  const description = input.description?.trim();
+  const location = input.location?.trim();
   const event: CalDavEvent = {
     uid,
     resourceHref,
-    ...(summary ? { summary: input.summary } : {}),
-    ...(description ? { description: input.description } : {}),
-    ...(location ? { location: input.location } : {}),
+    ...(summary ? { summary } : {}),
+    ...(description ? { description } : {}),
+    ...(location ? { location } : {}),
     start: start.toISOString(),
     end: end.toISOString(),
     allDay: Boolean(input.allDay),
@@ -475,14 +627,88 @@ function createdEventFromInput(
   return { uid, resourceHref, ...(etag ? { etag } : {}), event };
 }
 
+function sanitizeErrorDetail(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`CalDAV response exceeded ${maxBytes} bytes`);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // The reader may already be closed after cancel().
+    }
+  }
+}
+
+async function readErrorExcerpt(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        text += decoder.decode(value.subarray(0, remaining), { stream: true });
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      total += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // The reader may already be closed after cancel().
+    }
+  }
+}
+
 /** Discovery plus calendar collection operations over HTTPS with Basic auth (app password). */
 export async function openCalDavConnector(
   config: CalDavConnectionConfig,
 ): Promise<CalDavConnector> {
+  const allowInsecureHttp = config.allowInsecureHttp === true;
   const serverUrl = new URL(config.serverUrl);
-  if (serverUrl.protocol !== "https:" && serverUrl.protocol !== "http:") {
-    throw new Error("CalDAV server URL must use http or https");
+  const protocolAllowed =
+    serverUrl.protocol === "https:" ||
+    (allowInsecureHttp && serverUrl.protocol === "http:");
+  if (!protocolAllowed) {
+    throw new Error("CalDAV server URL must use https");
   }
+  if (serverUrl.username || serverUrl.password) {
+    throw new Error("CalDAV server URL must not include credentials");
+  }
+  const serverOrigin = serverUrl.origin;
   const baseUrl = serverUrl.href;
   const authorization = `Basic ${Buffer.from(`${config.auth.username}:${config.auth.password}`, "utf8").toString("base64")}`;
 
@@ -490,47 +716,60 @@ export async function openCalDavConnector(
     method: string,
     url: string,
     options: { depth?: string; body?: string; headers?: Record<string, string> } = {},
-  ): Promise<Response> {
+  ): Promise<{ response: Response; text: string }> {
+    const target = new URL(url);
+    assertAllowedUrl(target, serverOrigin);
     const headers: Record<string, string> = { Authorization: authorization };
     if (options.depth) headers.Depth = options.depth;
     if (options.body !== undefined) headers["Content-Type"] = "application/xml; charset=utf-8";
     Object.assign(headers, options.headers);
-    const response = await fetch(url, {
+    const response = await fetch(target.href, {
       method,
       headers,
       body: options.body,
+      redirect: "manual",
       signal: AbortSignal.timeout(30_000),
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new CalDavHttpError(response.status, response.statusText, "Redirects are not allowed");
+    }
     if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      const detail = text.trim().replace(/\s+/g, " ").slice(0, 300);
+      let raw = "";
+      try {
+        raw = await readErrorExcerpt(response, MAX_ERROR_BYTES);
+      } catch {
+        raw = "";
+      }
+      const detail = sanitizeErrorDetail(raw);
       throw new CalDavHttpError(response.status, response.statusText, detail || undefined);
     }
-    return response;
+    const text = await readBoundedText(response, MAX_RESPONSE_BYTES);
+    return { response, text };
   }
 
   async function discoverPrincipal(): Promise<string> {
-    const response = await request("PROPFIND", baseUrl, {
-      depth: "1",
+    const { text } = await request("PROPFIND", baseUrl, {
+      depth: "0",
       body: propfind("<d:current-user-principal/>"),
     });
-    for (const item of parseMultistatus(await response.text())) {
+    for (const item of parseMultistatus(text)) {
       const principal = asRecord(item.props["current-user-principal"]);
       const href = textOf(principal.href);
-      if (href) return resolveHref(href, baseUrl, true);
+      if (href) return resolveHref(href, baseUrl, serverOrigin, true);
     }
     throw new Error("CalDAV discovery failed: no current-user-principal");
   }
 
   async function discoverCalendarHome(principalUrl: string): Promise<string> {
-    const response = await request("PROPFIND", principalUrl, {
+    const { text } = await request("PROPFIND", principalUrl, {
       depth: "0",
       body: propfind("<c:calendar-home-set/>"),
     });
-    for (const item of parseMultistatus(await response.text())) {
+    for (const item of parseMultistatus(text)) {
       const home = asRecord(item.props["calendar-home-set"]);
       const href = textOf(home.href);
-      if (href) return resolveHref(href, principalUrl, true);
+      if (href) return resolveHref(href, principalUrl, serverOrigin, true);
     }
     throw new Error("CalDAV discovery failed: no calendar-home-set");
   }
@@ -540,18 +779,18 @@ export async function openCalDavConnector(
 
   return {
     async listCalendars() {
-      const response = await request("PROPFIND", homeUrl, {
+      const { text } = await request("PROPFIND", homeUrl, {
         depth: "1",
         body: propfind(
           "<d:resourcetype/><d:displayname/><c:calendar-description/><c:calendar-color/><c:supported-calendar-component-set/>",
         ),
       });
       const calendars: CalDavCalendar[] = [];
-      for (const item of parseMultistatus(await response.text())) {
+      for (const item of parseMultistatus(text)) {
         const resourceType = asRecord(item.props.resourcetype);
         if (!("calendar" in resourceType)) continue;
         if ("schedule-inbox" in resourceType || "schedule-outbox" in resourceType) continue;
-        const href = resolveHref(item.href, homeUrl, true);
+        const href = resolveHref(item.href, homeUrl, serverOrigin, true);
         const components = asArray(asRecord(item.props["supported-calendar-component-set"]).comp)
           .map((comp) => asRecord(comp)["@_name"])
           .filter((name): name is string => typeof name === "string");
@@ -569,6 +808,8 @@ export async function openCalDavConnector(
     },
 
     async fetchEvents(calendarHref, range) {
+      const calendarUrl = new URL(calendarHref);
+      assertAllowedUrl(calendarUrl, serverOrigin);
       const query = `<?xml version="1.0" encoding="utf-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:prop><d:getetag/><c:calendar-data/></d:prop>
@@ -576,20 +817,36 @@ export async function openCalDavConnector(
     <c:time-range start="${calDavTime(range.start)}" end="${calDavTime(range.end)}"/>
   </c:comp-filter></c:comp-filter></c:filter>
 </c:calendar-query>`;
-      const response = await request("REPORT", calendarHref, { depth: "1", body: query });
+      const { text } = await request("REPORT", calendarUrl.href, {
+        depth: "1",
+        body: query,
+      });
       const events: CalDavEvent[] = [];
-      for (const item of parseMultistatus(await response.text())) {
+      let failedResources = 0;
+      for (const item of parseMultistatus(text)) {
         const data = textOf(item.props["calendar-data"]);
         if (!data) continue;
-        const resourceHref = resolveHref(item.href, calendarHref);
-        events.push(...expandResource(data, resourceHref, range));
+        const resourceHref = resolveHref(item.href, calendarUrl.href, serverOrigin);
+        try {
+          events.push(...expandResource(data, resourceHref, range));
+        } catch (error) {
+          failedResources++;
+          const detail =
+            error instanceof Error
+              ? `${error.name}: ${error.message.replace(/[\r\n]+/g, " ").slice(0, 160)}`
+              : "error";
+          console.warn(
+            `CalDAV event resource skipped: ${resourceHref.slice(0, 200)} (${detail})`,
+          );
+        }
       }
-      return events.sort(
+      events.sort(
         (a, b) =>
           a.start.localeCompare(b.start) ||
           a.uid.localeCompare(b.uid) ||
           (a.recurrenceId ?? "").localeCompare(b.recurrenceId ?? ""),
       );
+      return { events, failedResources };
     },
 
     async createEvent(calendarHref, input) {
@@ -597,16 +854,18 @@ export async function openCalDavConnector(
       const ics = buildEventIcs(input, uid);
       const base = calendarHref.endsWith("/") ? calendarHref : `${calendarHref}/`;
       const resourceUrl = new URL(`${encodeURIComponent(uid)}.ics`, base).href;
-      const response = await request("PUT", resourceUrl, {
+      assertAllowedUrl(new URL(resourceUrl), serverOrigin);
+      const { response } = await request("PUT", resourceUrl, {
         body: ics,
         headers: {
           "Content-Type": "text/calendar; charset=utf-8",
           "If-None-Match": "*",
         },
       });
-      await response.text();
       const location = response.headers.get("location");
-      const resourceHref = location ? resolveHref(location, resourceUrl) : resourceUrl;
+      const resourceHref = location
+        ? resolveHref(location, resourceUrl, serverOrigin)
+        : resourceUrl;
       const etag = response.headers.get("etag") ?? undefined;
       return createdEventFromInput(input, uid, resourceHref, etag);
     },

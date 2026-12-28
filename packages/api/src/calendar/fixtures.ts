@@ -4,6 +4,7 @@
  * available to record traffic, so these are synthetic. Tests only.
  */
 import type { CalProvider } from "@atlas/db/schema/calendar";
+import ICAL from "ical.js";
 
 export type CalDavFixtureEvent = {
   /** Event resource path relative to the calendar collection href. */
@@ -19,6 +20,8 @@ export type CalDavFixtureCalendar = {
   color?: string;
   supportedComponents: string[];
   events: CalDavFixtureEvent[];
+  /** Overrides the PUT Location header, for testing cross-origin redirects and locations. */
+  putLocation?: string;
 };
 
 export type CalDavFixture = {
@@ -74,7 +77,7 @@ export const caldavFixtures: Record<CalProvider, CalDavFixture> = {
               ...ZURICH_VTIMEZONE,
               "BEGIN:VEVENT",
               "UID:dejeuner-marie@example.ch",
-              "DTSTAMP:20261101080000Z",
+              "DTSTAMP:20261101T080000Z",
               "DTSTART;TZID=Europe/Zurich:20261112T150000",
               "DTEND;TZID=Europe/Zurich:20261112T160000",
               "SUMMARY:Déjeuner avec Marie",
@@ -98,7 +101,7 @@ export const caldavFixtures: Record<CalProvider, CalDavFixture> = {
               "CALSCALE:GREGORIAN",
               "BEGIN:VEVENT",
               "UID:weekly-sync@example.ch",
-              "DTSTAMP:20261001080000Z",
+              "DTSTAMP:20261001T080000Z",
               "DTSTART:20261102T090000Z",
               "DTEND:20261102T100000Z",
               "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=4",
@@ -110,7 +113,7 @@ export const caldavFixtures: Record<CalProvider, CalDavFixture> = {
               "END:VEVENT",
               "BEGIN:VEVENT",
               "UID:weekly-sync@example.ch",
-              "DTSTAMP:20261001080000Z",
+              "DTSTAMP:20261001T080000Z",
               "RECURRENCE-ID:20261109T090000Z",
               "DTSTART:20261109T103000Z",
               "DTEND:20261109T113000Z",
@@ -132,7 +135,7 @@ export const caldavFixtures: Record<CalProvider, CalDavFixture> = {
               "CALSCALE:GREGORIAN",
               "BEGIN:VEVENT",
               "UID:offsite@example.ch",
-              "DTSTAMP:20261001080000Z",
+              "DTSTAMP:20261001T080000Z",
               "DTSTART;VALUE=DATE:20261111",
               "DTEND;VALUE=DATE:20261113",
               "SUMMARY:Offsite équipe",
@@ -151,7 +154,7 @@ export const caldavFixtures: Record<CalProvider, CalDavFixture> = {
               "CALSCALE:GREGORIAN",
               "BEGIN:VEVENT",
               "UID:old-event@example.ch",
-              "DTSTAMP:20250101080000Z",
+              "DTSTAMP:20250101T080000Z",
               "DTSTART:20250115T100000Z",
               "DTEND:20250115T110000Z",
               "SUMMARY:Ancien événement",
@@ -178,7 +181,7 @@ export const caldavFixtures: Record<CalProvider, CalDavFixture> = {
               "CALSCALE:GREGORIAN",
               "BEGIN:VEVENT",
               "UID:team-standup@example.ch",
-              "DTSTAMP:20261001080000Z",
+              "DTSTAMP:20261001T080000Z",
               "DTSTART:20261113T083000Z",
               "DTEND:20261113T084500Z",
               "SUMMARY:Point équipe",
@@ -210,6 +213,78 @@ export type FakeCalDav = FakeServer & {
   requests: FakeCalDavRequest[];
   created: { href: string; ics: string }[];
 };
+
+type TimeRange = { start: Date; end: Date };
+
+function parseCalDavUtc(value: string): Date | null {
+  const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(value);
+  if (!match) return null;
+  return new Date(
+    Date.UTC(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+      Number(match[4]),
+      Number(match[5]),
+      Number(match[6]),
+    ),
+  );
+}
+
+function reportTimeRange(body: string): TimeRange | null {
+  const range = /<c:time-range\s+start="([^"]+)"\s+end="([^"]+)"/.exec(body);
+  if (!range) return null;
+  const start = parseCalDavUtc(range[1]!);
+  const end = parseCalDavUtc(range[2]!);
+  if (!start || !end) return null;
+  return { start, end };
+}
+
+const overlapsRange = (start: Date, end: Date, range: TimeRange): boolean => {
+  if (end.getTime() <= start.getTime()) {
+    return start.getTime() >= range.start.getTime() && start.getTime() < range.end.getTime();
+  }
+  return end.getTime() > range.start.getTime() && start.getTime() < range.end.getTime();
+};
+
+function icsOverlapsRange(ics: string, range: TimeRange): boolean {
+  let component: ICAL.Component;
+  try {
+    component = new ICAL.Component(ICAL.parse(ics));
+  } catch {
+    // Invalid resources are still returned, so the client can test parse-error handling.
+    return true;
+  }
+  const events = component
+    .getAllSubcomponents("vevent")
+    .map((vevent) => new ICAL.Event(vevent));
+  const toDate = (time: ICAL.Time) => new Date(time.toUnixTime() * 1000);
+  for (const event of events) {
+    if (!event.isRecurrenceException()) continue;
+    if (overlapsRange(toDate(event.startDate), toDate(event.endDate), range)) return true;
+  }
+  for (const master of events) {
+    if (master.isRecurrenceException()) continue;
+    if (!master.isRecurring()) {
+      if (overlapsRange(toDate(master.startDate), toDate(master.endDate), range)) return true;
+      continue;
+    }
+    const iterator = master.iterator();
+    let visited = 0;
+    let truncated = false;
+    for (let next = iterator.next(); next; next = iterator.next()) {
+      if (++visited > 5_000) {
+        truncated = true;
+        break;
+      }
+      if (toDate(next).getTime() >= range.end.getTime()) break;
+      const details = master.getOccurrenceDetails(next);
+      if (overlapsRange(toDate(details.startDate), toDate(details.endDate), range)) return true;
+    }
+    if (truncated) return true;
+  }
+  return false;
+}
 
 const xmlEscape = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -308,9 +383,13 @@ export function startFakeCalDav(
       if (!body.includes("calendar-query") || !body.includes("calendar-data")) {
         return new Response("Bad REPORT", { status: 400 });
       }
+      const range = reportTimeRange(body);
+      const matching = range
+        ? calendar.events.filter((event) => icsOverlapsRange(event.ics, range))
+        : calendar.events;
       return xmlResponse(
         multistatus(
-          calendar.events.map((event) =>
+          matching.map((event) =>
             propResponse(
               eventHref(calendar, event),
               `<d:getetag>"${xmlEscape(event.etag)}"</d:getetag><c:calendar-data>${xmlEscape(event.ics)}</c:calendar-data>`,
@@ -337,7 +416,7 @@ export function startFakeCalDav(
       created.push({ href, ics: body });
       return new Response(null, {
         status: 201,
-        headers: { ETag: `"${etag}"`, Location: href },
+        headers: { ETag: `"${etag}"`, Location: calendar.putLocation ?? href },
       });
     }
 

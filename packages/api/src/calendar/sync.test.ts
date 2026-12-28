@@ -6,7 +6,7 @@ import {
   calEvents,
   calSyncState,
 } from "@atlas/db/schema/calendar";
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 
@@ -54,7 +54,7 @@ async function setup() {
     password: caldavCredentials.password,
   });
   const open = (config: CalDavConnectionConfig) =>
-    openCalDavConnector({ ...config, serverUrl: server.url });
+    openCalDavConnector({ ...config, serverUrl: server.url, allowInsecureHttp: true });
   const sync = (at = now) => syncCalendarAccount(db, key, account.id, userId, open, { now: at });
   return { fixture, server, account, open, sync };
 }
@@ -203,7 +203,7 @@ describe("calendar mirror sync against hand-written Infomaniak fixtures", () => 
         "PRODID:-//Infomaniak//Calendar//EN",
         "BEGIN:VEVENT",
         "UID:nouveau@example.ch",
-        "DTSTAMP:20261110090000Z",
+        "DTSTAMP:20261110T090000Z",
         "DTSTART:20261118T110000Z",
         "DTEND:20261118T120000Z",
         "SUMMARY:Nouveau rendez-vous",
@@ -330,7 +330,12 @@ describe("scheduled calendar sync", () => {
     const open = async (config: CalDavConnectionConfig) => {
       opened.push(config.auth.username);
       if (config.auth.username === "broken") throw new Error("connect ETIMEDOUT");
-      return openCalDavConnector({ ...config, serverUrl: server.url, auth: caldavCredentials });
+      return openCalDavConnector({
+        ...config,
+        serverUrl: server.url,
+        auth: caldavCredentials,
+        allowInsecureHttp: true,
+      });
     };
 
     const results = await syncDueCalendarAccounts(db, key, at, open);
@@ -348,5 +353,135 @@ describe("scheduled calendar sync", () => {
       accountId: retryDue.id,
       stats: { calendars: 2, inserted: 6, updated: 0, deleted: 0 },
     });
+  });
+});
+
+
+describe("calendar sync concurrency and safeguards", () => {
+  test("concurrent syncs of the same account serialize and stay idempotent", async () => {
+    const { account, sync } = await setup();
+    const results = await Promise.all([sync(), sync()]);
+    const inserted = results.reduce((total, stats) => total + stats.inserted, 0);
+    expect(inserted).toBe(6);
+    expect(results.every((stats) => stats.calendars === 2)).toBe(true);
+    expect(await eventsOf(account.id)).toHaveLength(6);
+  });
+
+  test("duplicate UIDs across two resources are mirrored once without aborting", async () => {
+    const { fixture, account, sync } = await setup();
+    const primary = fixture.calendars.find((calendar) => calendar.href.endsWith("/primary/"))!;
+    const make = (path: string, summary: string) => ({
+      path,
+      etag: path,
+      ics: [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Test//EN",
+        "BEGIN:VEVENT",
+        "UID:duplicate@example.ch",
+        "DTSTAMP:20261101T080000Z",
+        "DTSTART:20261112T150000Z",
+        "DTEND:20261112T160000Z",
+        `SUMMARY:${summary}`,
+        "END:VEVENT",
+        "END:VCALENDAR",
+        "",
+      ].join("\r\n"),
+    });
+    primary.events = [make("dup-a.ics", "First"), make("dup-b.ics", "Second")];
+    const stats = await sync();
+    expect(stats).toEqual({ calendars: 2, inserted: 2, updated: 0, deleted: 0 });
+    const duplicates = (await eventsOf(account.id)).filter(
+      (event) => event.uid === "duplicate@example.ch",
+    );
+    expect(duplicates).toHaveLength(1);
+  });
+
+  test("a failed resource parse keeps mirrored rows from being deleted", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { fixture, account, sync } = await setup();
+      await sync();
+      const { calendar: primary, event: lunch } = primaryEvent(fixture, "dejeuner-marie.ics");
+      const originalIcs = lunch.ics;
+      lunch.ics = "not a calendar\r\n";
+      const offsiteIndex = primary.events.findIndex((event) => event.path === "offsite.ics");
+      primary.events.splice(offsiteIndex, 1);
+
+      expect(await sync()).toEqual({ calendars: 2, inserted: 0, updated: 0, deleted: 0 });
+      expect(await eventsOf(account.id)).toHaveLength(6);
+      expect((await eventsOf(account.id)).some((event) => event.uid === "offsite@example.ch")).toBe(true);
+
+      lunch.ics = originalIcs;
+      expect(await sync()).toEqual({ calendars: 2, inserted: 0, updated: 0, deleted: 1 });
+      expect((await eventsOf(account.id)).some((event) => event.uid === "offsite@example.ch")).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("events created outside the sync window are not deleted by the next sync", async () => {
+    const { account, open, sync } = await setup();
+    await sync();
+    const primary = (await calendarsOf(account.id)).find((calendar) =>
+      calendar.href.endsWith("/primary/"),
+    )!;
+    for (const [uid, start, end] of [
+      ["future@example.ch", "2028-01-10T09:00:00Z", "2028-01-10T10:00:00Z"],
+      ["past@example.ch", "2025-01-10T09:00:00Z", "2025-01-10T10:00:00Z"],
+    ] as const) {
+      await createCalendarEvent(
+        db,
+        key,
+        account.id,
+        userId,
+        primary.id,
+        { uid, summary: uid, start, end },
+        open,
+      );
+    }
+    expect(await sync()).toEqual({ calendars: 2, inserted: 0, updated: 0, deleted: 0 });
+    const uids = (await eventsOf(account.id)).map((event) => event.uid);
+    expect(uids).toContain("future@example.ch");
+    expect(uids).toContain("past@example.ch");
+  });
+
+  test("another user cannot create an event on someone else's calendar", async () => {
+    const { account, open, sync } = await setup();
+    await sync();
+    const primary = (await calendarsOf(account.id)).find((calendar) =>
+      calendar.href.endsWith("/primary/"),
+    )!;
+    await expect(
+      createCalendarEvent(
+        db,
+        key,
+        account.id,
+        "u2",
+        primary.id,
+        {
+          summary: "Intrude",
+          start: "2026-11-19T09:00:00Z",
+          end: "2026-11-19T10:00:00Z",
+        },
+        open,
+      ),
+    ).rejects.toThrow(CalendarNotFoundError);
+  });
+
+  test("an empty calendar listing does not wipe the mirrored calendars or events", async () => {
+    const { fixture, account, sync } = await setup();
+    await sync();
+    fixture.calendars.splice(0);
+    await expect(sync()).rejects.toThrow(/no calendars/);
+    expect(await calendarsOf(account.id)).toHaveLength(2);
+    expect(await eventsOf(account.id)).toHaveLength(6);
+  });
+
+  test("VEVENT component names match case-insensitively", async () => {
+    const { fixture, sync } = await setup();
+    const primary = fixture.calendars.find((calendar) => calendar.href.endsWith("/primary/"))!;
+    primary.supportedComponents = ["vevent"];
+    expect(await sync()).toEqual({ calendars: 2, inserted: 6, updated: 0, deleted: 0 });
   });
 });

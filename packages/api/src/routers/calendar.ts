@@ -17,7 +17,11 @@ import { CalendarNotFoundError, syncCalendarAccount } from "../calendar/sync";
 import { protectedProcedure } from "../index";
 
 const id = z.object({ id: z.string() });
-const password = z.string().min(1).max(500);
+const password = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine((value) => value.trim().length > 0, { message: "App password is required" });
 
 /** Maps service errors to API errors. */
 async function guard<T>(run: () => Promise<T>): Promise<T> {

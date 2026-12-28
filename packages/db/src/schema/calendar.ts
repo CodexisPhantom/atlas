@@ -1,5 +1,6 @@
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -81,6 +82,7 @@ export const calCalendars = pgTable(
   },
   (table) => [
     unique("cal_calendars_account_href_uq").on(table.accountId, table.href),
+    unique("cal_calendars_account_id_uq").on(table.accountId, table.id),
     index("cal_calendars_accountId_idx").on(table.accountId),
   ],
 );
@@ -100,9 +102,7 @@ export const calEvents = pgTable(
     accountId: text("account_id")
       .notNull()
       .references(() => calAccounts.id, { onDelete: "cascade" }),
-    calendarId: text("calendar_id")
-      .notNull()
-      .references(() => calCalendars.id, { onDelete: "cascade" }),
+    calendarId: text("calendar_id").notNull(),
     externalId: text("external_id").notNull(),
     uid: text("uid").notNull(),
     /** Original occurrence start (ISO) for an expanded recurring instance. Null on a single event. */
@@ -129,6 +129,11 @@ export const calEvents = pgTable(
     unique("cal_events_calendar_external_uq").on(table.calendarId, table.externalId),
     index("cal_events_account_start_idx").on(table.accountId, table.start),
     index("cal_events_calendar_start_idx").on(table.calendarId, table.start),
+    foreignKey({
+      columns: [table.accountId, table.calendarId],
+      foreignColumns: [calCalendars.accountId, calCalendars.id],
+      name: "cal_events_account_calendar_fkey",
+    }).onDelete("cascade"),
   ],
 );
 
@@ -164,9 +169,7 @@ export const calSyncState = pgTable(
     accountId: text("account_id")
       .notNull()
       .references(() => calAccounts.id, { onDelete: "cascade" }),
-    calendarId: text("calendar_id")
-      .notNull()
-      .references(() => calCalendars.id, { onDelete: "cascade" }),
+    calendarId: text("calendar_id").notNull(),
     lastRunAt: timestamp("last_run_at").notNull(),
     lastError: text("last_error"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -175,5 +178,13 @@ export const calSyncState = pgTable(
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
-  (table) => [unique("cal_sync_state_calendar_uq").on(table.calendarId)],
+  (table) => [
+    unique("cal_sync_state_calendar_uq").on(table.calendarId),
+    index("cal_sync_state_accountId_idx").on(table.accountId),
+    foreignKey({
+      columns: [table.accountId, table.calendarId],
+      foreignColumns: [calCalendars.accountId, calCalendars.id],
+      name: "cal_sync_state_account_calendar_fkey",
+    }).onDelete("cascade"),
+  ],
 );
