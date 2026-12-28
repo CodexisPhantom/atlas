@@ -17,7 +17,17 @@ import { syncCardAccount } from "../contacts/sync";
 import { protectedProcedure } from "../index";
 
 const id = z.object({ id: z.string() });
-const password = z.string().min(1).max(500);
+const username = z
+  .string()
+  .trim()
+  .min(1)
+  .max(320)
+  .refine((value) => !value.includes(":"), { message: "Username cannot contain a colon" });
+const password = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine((value) => value.trim().length > 0, { message: "Password cannot be blank" });
 
 async function guard<T>(run: () => Promise<T>): Promise<T> {
   try {
@@ -43,7 +53,7 @@ export const contactsRouter = {
     .input(
       z.object({
         provider: z.enum(cardProviders),
-        username: z.string().trim().min(1).max(320),
+        username,
         password,
       }),
     )
