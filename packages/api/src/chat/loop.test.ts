@@ -1,4 +1,5 @@
 import type { ChatMessage, StreamEvent } from "@atlas/ai";
+import { restore, Vault } from "@atlas/privacy";
 import { describe, expect, test } from "bun:test";
 
 import { runToolLoop, type ChatEvent, type ToolResult } from "./loop";
@@ -113,5 +114,85 @@ describe("runToolLoop", () => {
     const { events, saved } = await run([turn, turn, turn], 2);
     expect(saved).toHaveLength(2);
     expect(events.at(-1)).toEqual({ type: "error", message: "Stopped after 2 tool rounds" });
+  });
+
+  test("restores placeholders split across chunks in entity and escaped forms", async () => {
+    const vault = new Vault();
+    const phone = "+41 79 123 45 67";
+    vault.placeholderFor("PHONE", phone);
+    const tools: Tool[] = [
+      {
+        definition: { name: "noop", description: "", parameters: {} },
+        run: async () => ({}),
+        restoreText: (text) => restore(text, vault).text,
+      },
+    ];
+    const cases = [
+      ["Appelez &lt;PHONE_1&", "gt;."],
+      ["Appelez \\<PHONE_1\\", ">."],
+      ["Appelez <PHONE_", "1>."],
+    ];
+    for (const chunks of cases) {
+      const model = scripted([chunks.map((delta) => ({ type: "text" as const, delta }))]);
+      const events: ChatEvent[] = [];
+      for await (const event of runToolLoop({
+        history: [],
+        streamChat: model.streamChat,
+        tools,
+        saveAssistant: async () => {},
+      })) {
+        events.push(event);
+      }
+      const text = events
+        .filter((event): event is Extract<ChatEvent, { type: "text" }> => event.type === "text")
+        .map((event) => event.delta)
+        .join("");
+      expect(text).toBe(`Appelez ${phone}.`);
+      expect(text).not.toContain("&lt;");
+      expect(text).not.toContain("<PHONE_");
+    }
+  });
+
+  test("an unexpected tool error becomes a generic error and logs no raw message", async () => {
+    const secret = "Failed query: insert into proposals params: +41 79 123 45 67";
+    const tools: Tool[] = [
+      {
+        definition: { name: "broken", description: "", parameters: {} },
+        async run() {
+          throw new Error(secret);
+        },
+      },
+    ];
+    const original = console.error;
+    const logged: unknown[] = [];
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    try {
+      const model = scripted([
+        [{ type: "tool_call", call: { id: "c1", name: "broken", arguments: {} } }],
+        [],
+      ]);
+      const events: ChatEvent[] = [];
+      for await (const event of runToolLoop({
+        history: [],
+        streamChat: model.streamChat,
+        tools,
+        saveAssistant: async () => {},
+      })) {
+        events.push(event);
+      }
+      const result = (events[0] as Extract<ChatEvent, { type: "tool_call" }>).result as {
+        error: string;
+      };
+      expect(result.error).toContain("Something went wrong");
+      expect(result.error).not.toContain(secret);
+      const loggedText = JSON.stringify(logged);
+      expect(loggedText).not.toContain("Failed query");
+      expect(loggedText).not.toContain("+41 79");
+      expect(loggedText).toContain("Error");
+    } finally {
+      console.error = original;
+    }
   });
 });

@@ -10,7 +10,7 @@ import { createMailAccount } from "../mail/accounts";
 import { HEADERS_ONLY } from "../mail/privacy-config";
 import { createTestDb } from "../test-db";
 import type { Context } from "../context";
-import { chatRouter, systemPrompt, toHistory } from "./chat";
+import { assertOwnSession, chatRouter, systemPrompt, toHistory } from "./chat";
 
 describe("chat prompt", () => {
   test("includes the current date so weekdays resolve", () => {
@@ -63,6 +63,45 @@ async function seed(db: Database) {
     attachments: [],
     bodyText: BODY,
     snippet: BODY,
+  });
+  return thread!.id;
+}
+
+async function seedPhoneThread(
+  db: Database,
+  accountId: string,
+  subject: string,
+  phone: string,
+  from: { name: string; address: string },
+) {
+  const [thread] = await db
+    .insert(mailThreads)
+    .values({
+      accountId,
+      externalId: crypto.randomUUID(),
+      subject,
+      lastMessageAt: new Date("2026-12-01T10:00:00Z"),
+    })
+    .returning();
+  const body = `Appelez-moi au ${phone}.`;
+  await db.insert(mailMessages).values({
+    accountId,
+    threadId: thread!.id,
+    externalId: crypto.randomUUID(),
+    folder: "INBOX",
+    uid: 1,
+    uidValidity: "1",
+    messageId: `<${crypto.randomUUID()}@x.com>`,
+    subject,
+    from: [from],
+    to: [{ address: "me@x.com" }],
+    cc: [],
+    date: new Date("2026-12-01T10:00:00Z"),
+    flags: ["\\Seen"],
+    labels: ["\\Inbox"],
+    attachments: [],
+    bodyText: body,
+    snippet: body,
   });
   return thread!.id;
 }
@@ -188,5 +227,253 @@ describe("chat router privacy", () => {
     }
     expect(providerOnSecond).toContain("<PHONE_");
     expect(providerOnSecond).toContain("<IBAN_");
+  });
+
+  test("createSession omits the vault and assertOwnSession returns safe fields", async () => {
+    const db = await createTestDb("u1");
+    const context = {
+      db,
+      session: { user: { id: "u1" } },
+      encryptionKey: key,
+      ai: null,
+      embedder: null,
+      mailPrivacy: PSEUDO,
+      client: {},
+    } as unknown as Context;
+    const session = await call(chatRouter.createSession, undefined, {
+      context,
+      path: ["chat", "createSession"],
+    });
+    expect(session).not.toHaveProperty("vault");
+    expect(Object.keys(session).sort()).toEqual(["createdAt", "id", "title", "userId"]);
+    const own = await assertOwnSession(db, session.id, "u1");
+    expect(own).not.toHaveProperty("vault");
+    expect(Object.keys(own).sort()).toEqual(["createdAt", "id", "title", "userId"]);
+  });
+
+  test("listMessages fails closed when the stored vault cannot be decrypted", async () => {
+    const db = await createTestDb("u1");
+    const context = {
+      db,
+      session: { user: { id: "u1" } },
+      encryptionKey: key,
+      ai: null,
+      embedder: null,
+      mailPrivacy: PSEUDO,
+      client: {},
+    } as unknown as Context;
+    const session = await call(chatRouter.createSession, undefined, {
+      context,
+      path: ["chat", "createSession"],
+    });
+    await db
+      .update(chatSessions)
+      .set({ vault: "not-a-sealed-vault" })
+      .where(eq(chatSessions.id, session.id));
+    await expect(
+      call(
+        chatRouter.listMessages,
+        { sessionId: session.id },
+        { context, path: ["chat", "listMessages"] },
+      ),
+    ).rejects.toThrow(/vault/i);
+  });
+
+  test("foreign chat sessions are refused by listMessages and stream", async () => {
+    const db = await createTestDb("u1");
+    const owner = {
+      db,
+      session: { user: { id: "u1" } },
+      encryptionKey: key,
+      ai: null,
+      embedder: null,
+      mailPrivacy: PSEUDO,
+      client: {},
+    } as unknown as Context;
+    const session = await call(chatRouter.createSession, undefined, {
+      context: owner,
+      path: ["chat", "createSession"],
+    });
+    const foreign = { ...owner, session: { user: { id: "intruder" } } } as unknown as Context;
+    await expect(
+      call(
+        chatRouter.listMessages,
+        { sessionId: session.id },
+        { context: foreign, path: ["chat", "listMessages"] },
+      ),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const stream = await call(
+      chatRouter.stream,
+      { sessionId: session.id, content: "hello" },
+      { context: foreign, path: ["chat", "stream"] },
+    );
+    await expect(
+      collect(stream as AsyncIterable<{ type: string; delta?: string }>),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  test("concurrent stream calls on one session keep their placeholders distinct", async () => {
+    const db = await createTestDb("u1");
+    const account = await createMailAccount(db, key, {
+      userId: "u1",
+      provider: "gmail",
+      email: "me@x.com",
+      username: "me@x.com",
+      password: "pw",
+    });
+    const phoneOne = "+41 79 111 11 11";
+    const phoneTwo = "+41 79 222 22 22";
+    const one = await seedPhoneThread(db, account.id, "One", phoneOne, {
+      name: "Ann Martin",
+      address: "ann.martin@x.com",
+    });
+    const two = await seedPhoneThread(db, account.id, "Two", phoneTwo, {
+      name: "Bob Durand",
+      address: "bob.durand@x.com",
+    });
+    const seen: ChatMessage[][] = [];
+    const ai = {
+      config: { provider: "openai", model: "fake", apiKey: "", baseUrl: "" },
+      async *streamChat(
+        messages: ChatMessage[],
+        tools: ToolDefinition[] = [],
+      ): AsyncGenerator<StreamEvent> {
+        seen.push(structuredClone(messages));
+        await Bun.sleep(20);
+        if (tools.length === 0) {
+          yield { type: "text", delta: "ok" };
+          return;
+        }
+        const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
+        const lastUser = messages[lastUserIndex]?.content as string;
+        const toolMessages = messages
+          .slice(lastUserIndex + 1)
+          .filter((message) => message.role === "tool");
+        if (toolMessages.length === 0) {
+          yield {
+            type: "tool_call",
+            call: {
+              id: `read-${lastUser}`,
+              name: "read_mail_thread",
+              arguments: { threadId: lastUser === "thread one" ? one : two },
+            },
+          };
+          return;
+        }
+        const latestTool = toolMessages.at(-1)!.content as string;
+        const phone = /<PHONE_\d+>/.exec(latestTool)?.[0] ?? "missing";
+        yield { type: "text", delta: `Phone for ${lastUser} is ${phone}.` };
+      },
+    } as unknown as AIProvider;
+    const context = {
+      db,
+      session: { user: { id: "u1" } },
+      encryptionKey: key,
+      ai,
+      embedder: null,
+      mailPrivacy: PSEUDO,
+      client: {},
+    } as unknown as Context;
+    const session = await call(chatRouter.createSession, undefined, {
+      context,
+      path: ["chat", "createSession"],
+    });
+    const consume = async (content: string) =>
+      collect(
+        (await call(
+          chatRouter.stream,
+          { sessionId: session.id, content },
+          { context, path: ["chat", "stream"] },
+        )) as AsyncIterable<{ type: string; delta?: string }>,
+      );
+    const [answerOne, answerTwo] = await Promise.all([
+      consume("thread one"),
+      consume("thread two"),
+    ]);
+    expect(answerOne).toBe(`Phone for thread one is ${phoneOne}.`);
+    expect(answerTwo).toBe(`Phone for thread two is ${phoneTwo}.`);
+    const saved = await call(
+      chatRouter.listMessages,
+      { sessionId: session.id },
+      { context, path: ["chat", "listMessages"] },
+    );
+    const assistants = saved
+      .filter((message) => message.role === "assistant")
+      .map((message) => message.content);
+    expect(assistants).toContain(`Phone for thread one is ${phoneOne}.`);
+    expect(assistants).toContain(`Phone for thread two is ${phoneTwo}.`);
+    const providerInput = JSON.stringify(seen);
+    for (const secret of [
+      phoneOne,
+      phoneTwo,
+      "Ann Martin",
+      "Bob Durand",
+      "ann.martin@x.com",
+      "bob.durand@x.com",
+    ]) {
+      expect(providerInput).not.toContain(secret);
+    }
+  });
+
+  test("the vault is saved with each assistant step before the turn ends", async () => {
+    const db = await createTestDb("u1");
+    const threadId = await seed(db);
+    let sessionId = "";
+    let vaultAtSecondTurn: string | null | undefined;
+    const ai = {
+      config: { provider: "openai", model: "fake", apiKey: "", baseUrl: "" },
+      async *streamChat(
+        messages: ChatMessage[],
+        tools: ToolDefinition[] = [],
+      ): AsyncGenerator<StreamEvent> {
+        if (tools.length === 0) {
+          yield { type: "text", delta: "ok" };
+          return;
+        }
+        const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
+        const toolMessages = messages
+          .slice(lastUserIndex + 1)
+          .filter((message) => message.role === "tool");
+        if (toolMessages.length === 0) {
+          yield {
+            type: "tool_call",
+            call: { id: "read", name: "read_mail_thread", arguments: { threadId } },
+          };
+          return;
+        }
+        const [row] = await db
+          .select({ vault: chatSessions.vault })
+          .from(chatSessions)
+          .where(eq(chatSessions.id, sessionId));
+        vaultAtSecondTurn = row?.vault;
+        const latestTool = toolMessages.at(-1)!.content as string;
+        const phone = /<PHONE_\d+>/.exec(latestTool)?.[0] ?? "missing";
+        yield { type: "text", delta: `Phone is ${phone}.` };
+      },
+    } as unknown as AIProvider;
+    const context = {
+      db,
+      session: { user: { id: "u1" } },
+      encryptionKey: key,
+      ai,
+      embedder: null,
+      mailPrivacy: PSEUDO,
+      client: {},
+    } as unknown as Context;
+    const session = await call(chatRouter.createSession, undefined, {
+      context,
+      path: ["chat", "createSession"],
+    });
+    sessionId = session.id;
+    const answer = await collect(
+      (await call(
+        chatRouter.stream,
+        { sessionId: session.id, content: "Check this thread" },
+        { context, path: ["chat", "stream"] },
+      )) as AsyncIterable<{ type: string; delta?: string }>,
+    );
+    expect(answer).toBe(`Phone is ${PHONE}.`);
+    expect(vaultAtSecondTurn).toBeString();
+    expect(vaultAtSecondTurn).not.toContain(PHONE);
   });
 });
