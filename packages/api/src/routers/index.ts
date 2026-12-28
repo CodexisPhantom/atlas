@@ -4,6 +4,7 @@ import { protectedProcedure, publicProcedure } from "../index";
 import { approvalsRouter } from "./approvals";
 import { calendarRouter } from "./calendar";
 import { chatRouter } from "./chat";
+import { contactsRouter } from "./contacts";
 import { mailRouter } from "./mail";
 
 export const appRouter = {
@@ -20,6 +21,7 @@ export const appRouter = {
   approvals: approvalsRouter,
   mail: mailRouter,
   calendar: calendarRouter,
+  contacts: contactsRouter,
 };
 export type AppRouter = typeof appRouter;
 export type AppRouterClient = RouterClient<typeof appRouter>;

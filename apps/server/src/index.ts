@@ -13,6 +13,7 @@ import { cors } from "hono/cors";
 
 import { createAuditSink } from "./audit";
 import { startCalendarSync } from "./calendar-sync";
+import { startCardSync } from "./card-sync";
 import { createContext } from "./context";
 import { encryptionKey } from "./encryption";
 import { desktopOrigins, ENV } from "./env.server";
@@ -25,6 +26,7 @@ const key = encryptionKey();
 if (process.env.NODE_ENV !== "test") {
   startMailSync(db, key, undefined, ai, mailPrivacy, undefined, undefined, embedder);
   startCalendarSync(db, key);
+  startCardSync(db, key);
 }
 
 const devDrain = process.env.NODE_ENV === "production" ? undefined : createFsDrain();
