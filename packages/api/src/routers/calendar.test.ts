@@ -1,5 +1,5 @@
 import type { Database } from "@atlas/db";
-import { calAccounts } from "@atlas/db/schema/calendar";
+import { calAccounts, calCalendars, calEvents } from "@atlas/db/schema/calendar";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { call } from "@orpc/server";
 import { randomBytes } from "node:crypto";
@@ -106,6 +106,70 @@ describe("calendar router", () => {
       call(
         calendarRouter.setPassword,
         { id: account.id, password: "  \t " },
+        { context: contextFor(userId) },
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  test("lists only the calling user's mirrored events and validates the period", async () => {
+    const account = await createCalendarAccount(db, key, {
+      userId,
+      provider: "infomaniak",
+      email: "events@ik.me",
+      username: "AB12345",
+      password: "password",
+    });
+    const [calendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: account.id,
+        href: "https://sync.infomaniak.com/calendars/AB12345/primary/",
+        name: "Personnel",
+        color: "#2E7D32FF",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const eventId = crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id: eventId,
+      accountId: account.id,
+      calendarId: calendar!.id,
+      externalId: eventId,
+      uid: eventId,
+      resourceHref: "https://example.test/lunch.ics",
+      summary: "Déjeuner avec Marie",
+      status: "CONFIRMED",
+      start: new Date("2026-11-12T14:00:00Z"),
+      end: new Date("2026-11-12T15:00:00Z"),
+      allDay: false,
+      recurring: false,
+    });
+
+    const own = await call(
+      calendarRouter.events,
+      { start: "2026-11-12", end: "2026-11-13" },
+      { context: contextFor(userId) },
+    );
+    expect(own.events).toHaveLength(1);
+    expect(own.events[0]).toMatchObject({
+      id: eventId,
+      summary: "Déjeuner avec Marie",
+      start: "2026-11-12T14:00:00.000Z",
+      calendar: { name: "Personnel", color: "#2E7D32FF" },
+    });
+    expect(own.truncated).toBe(false);
+
+    const other = await call(
+      calendarRouter.events,
+      { start: "2026-11-12", end: "2026-11-13" },
+      { context: contextFor("u2") },
+    );
+    expect(other.events.some((event) => event.id === eventId)).toBe(false);
+
+    await expect(
+      call(
+        calendarRouter.events,
+        { start: "2026-11-13", end: "2026-11-12" },
         { context: contextFor(userId) },
       ),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
