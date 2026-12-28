@@ -200,7 +200,10 @@
 				</div>
 			{:else}
 				{@const json = JSON.stringify(proposal.payload, null, 2)}
-				<div class="space-y-1">
+				{#if proposal.preview}
+					<p class="whitespace-pre-wrap rounded-lg border bg-muted/40 px-3 py-2 text-sm">{proposal.preview}</p>
+				{/if}
+				<div class="flex flex-col gap-1">
 					<div class="flex items-center justify-between">
 						<span class="text-xs text-muted-foreground">Payload</span>
 						<Button

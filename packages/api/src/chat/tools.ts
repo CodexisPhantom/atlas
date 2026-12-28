@@ -1,27 +1,35 @@
-import type { ToolCall, ToolDefinition } from "@atlas/ai";
-import type { Database } from "@atlas/db";
 import { proposalStatuses } from "@atlas/db/schema/proposals";
 
+import type { CapabilityRegistry } from "../capabilities/registry";
+import type { Tool, ToolContext } from "../capabilities/types";
 import {
   createProposal,
   decide,
   getProposal,
   listProposals,
   type Proposal,
+  UnknownProposalTypeError,
 } from "../approvals/service";
 
-export type Tool = {
-  definition: ToolDefinition;
-  /** Must not send anything. Outgoing actions only go through the approval queue. */
-  run(args: Record<string, unknown>, call: ToolCall): Promise<unknown>;
-};
+export type { Tool } from "../capabilities/types";
 
-export type ChatToolContext = { db: Database; userId: string; sessionId: string };
+export type ChatToolContext = ToolContext & { registry: CapabilityRegistry };
 
 /** What the model sees of a proposal. */
-function view(proposal: Proposal) {
+function view(registry: CapabilityRegistry, proposal: Proposal) {
   const { id, actionType, summary, payload, status, actor, result, error, createdAt } = proposal;
-  return { id, actionType, summary, payload, status, actor, result, error, createdAt };
+  return {
+    id,
+    actionType,
+    summary,
+    preview: registry.preview(actionType, payload),
+    payload,
+    status,
+    actor,
+    result,
+    error,
+    createdAt,
+  };
 }
 
 const asString = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -31,23 +39,26 @@ const asObject = (value: unknown) =>
     : undefined;
 
 /**
- * Chat tools over the approval queue. The model can create, list, read and edit proposals.
- * Approving and rejecting stay with the user, so nothing runs without a human decision.
+ * Chat tools over the approval queue plus the tools each registered capability declares.
+ * The model can create, list, read and edit proposals. Approving and rejecting stay with
+ * the user, so nothing runs without a human decision.
  */
-export function createChatTools({ db, userId, sessionId }: ChatToolContext): Tool[] {
-  return [
+export function createChatTools({ db, userId, sessionId, registry }: ChatToolContext): Tool[] {
+  const actionTypes = registry.proposalTypes().map((definition) => definition.actionType);
+  const core: Tool[] = [
     {
       definition: {
         name: "create_proposal",
         description:
-          "Propose an action for the user to approve (send an email, create an event, add a " +
-          "task, ...). Nothing happens until the user approves it in the queue.",
+          "Propose an action for the user to approve. Nothing happens until the user approves " +
+          `it in the queue. Registered action types: ${actionTypes.join(", ") || "none"}.`,
         parameters: {
           type: "object",
           properties: {
             actionType: {
               type: "string",
-              description: "e.g. send_email, create_event, create_task",
+              description: "One of the registered action types",
+              ...(actionTypes.length ? { enum: actionTypes } : {}),
             },
             summary: { type: "string", description: "One line the user reads in the queue" },
             payload: { type: "object", description: "Action details" },
@@ -59,16 +70,25 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
         const actionType = asString(args.actionType);
         const summary = asString(args.summary);
         if (!actionType || !summary) return { error: "actionType and summary must be strings" };
-        const proposal = await createProposal(db, {
-          userId,
-          actor: "chat",
-          actionType,
-          summary,
-          payload: asObject(args.payload) ?? {},
-          // A replayed tool call maps to the same proposal.
-          idempotencyKey: `chat:${sessionId}:${call.id}`,
-        });
-        return view(proposal);
+        try {
+          const proposal = await createProposal(
+            db,
+            {
+              userId,
+              actor: "chat",
+              actionType,
+              summary,
+              payload: asObject(args.payload) ?? {},
+              // A replayed tool call maps to the same proposal.
+              idempotencyKey: `chat:${sessionId}:${call.id}`,
+            },
+            registry,
+          );
+          return view(registry, proposal);
+        } catch (error) {
+          if (error instanceof UnknownProposalTypeError) return { error: error.message };
+          throw error;
+        }
       },
     },
     {
@@ -87,7 +107,7 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
       async run(args) {
         const status = proposalStatuses.find((candidate) => candidate === args.status);
         const rows = await listProposals(db, userId, status);
-        return { proposals: rows.slice(0, 50).map(view) };
+        return { proposals: rows.slice(0, 50).map((proposal) => view(registry, proposal)) };
       },
     },
     {
@@ -103,7 +123,7 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
       async run(args) {
         const id = asString(args.id);
         if (!id) return { error: "id must be a string" };
-        return view(await getProposal(db, id, userId, "chat"));
+        return view(registry, await getProposal(db, id, userId, "chat"));
       },
     },
     {
@@ -128,8 +148,10 @@ export function createChatTools({ db, userId, sessionId }: ChatToolContext): Too
         const summary = asString(args.summary);
         const payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
-        return view(await decide(db, id, userId, { event: "edit", summary, payload }, "chat"));
+        const edited = await decide(db, id, userId, { event: "edit", summary, payload }, "chat");
+        return view(registry, edited);
       },
     },
   ];
+  return [...core, ...registry.tools({ db, userId, sessionId })];
 }
