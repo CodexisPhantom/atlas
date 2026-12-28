@@ -34,6 +34,8 @@ export type DirectoryPerson = {
   notes: string | null;
   phones: ContactPhone[];
   emails: string[];
+  /** Addresses used to link mail and events. Own addresses are never included. */
+  matchEmails: string[];
   fromAddressBook: boolean;
   fromMail: boolean;
   lastInteractionAt: Date | null;
@@ -47,10 +49,62 @@ export type PossibleMatch = {
   email: string | null;
 };
 
+/** Suggested matches for one person: a short list plus the full count. */
+export type PossibleMatches = {
+  items: PossibleMatch[];
+  total: number;
+};
+
+export const POSSIBLE_MATCH_LIMIT = 3;
+
+/** Role and shared names that are too generic to suggest matches by. */
+const GENERIC_NAMES = new Set([
+  "admin",
+  "administrator",
+  "billing",
+  "careers",
+  "contact",
+  "contacts",
+  "do not reply",
+  "do-not-reply",
+  "donotreply",
+  "help",
+  "helpdesk",
+  "hello",
+  "hr",
+  "info",
+  "jobs",
+  "legal",
+  "mailer-daemon",
+  "marketing",
+  "newsletter",
+  "newsletters",
+  "no reply",
+  "no-reply",
+  "noreply",
+  "notifications",
+  "office",
+  "orders",
+  "postmaster",
+  "press",
+  "privacy",
+  "root",
+  "sales",
+  "security",
+  "service",
+  "shop",
+  "store",
+  "support",
+  "system",
+  "team",
+  "webmaster",
+]);
+
 export const normalizeEmail = (value: string | null | undefined): string =>
   (value ?? "")
     .trim()
-    .replace(/^mailto:/i, "")
+    .replace(/^mailto:\s*/i, "")
+    .trim()
     .toLowerCase();
 
 export const foldName = (value: string | null | undefined): string =>
@@ -102,6 +156,7 @@ const uniquePhones = (cards: DirectoryCard[]): ContactPhone[] => {
 type Cluster = {
   cards: DirectoryCard[];
   emails: Set<string>;
+  matchEmails: Set<string>;
   mailNames: { email: string; name: string; lastAt: Date | null }[];
   lastMailAt: Date | null;
   hasMail: boolean;
@@ -128,7 +183,7 @@ const matchNamesOf = (cluster: Cluster, displayName: string): string[] => {
   const names = new Set<string>();
   const add = (value: string | null | undefined) => {
     const folded = foldName(value);
-    if (folded && !folded.includes("@")) names.add(folded);
+    if (folded && !folded.includes("@") && !GENERIC_NAMES.has(folded)) names.add(folded);
   };
   for (const card of cluster.cards) {
     add(card.displayName);
@@ -145,27 +200,26 @@ const matchNamesOf = (cluster: Cluster, displayName: string): string[] => {
  */
 function personFromCluster(cluster: Cluster, id: string): DirectoryPerson {
   const cards = cluster.cards.toSorted(mostRecentFirst);
-  const cardDisplayName =
-    cards.map(cardLabel).find((label): label is string => label !== null) ?? null;
+  const primary = cards.find((card) => cardLabel(card) !== null) ?? cards[0];
+  const cardDisplayName = primary ? cardLabel(primary) : null;
   const emails = [...cluster.emails].toSorted();
+  const matchEmails = [...cluster.matchEmails].toSorted();
   const mailName = bestMailName(cluster);
   const displayName = cardDisplayName ?? mailName ?? emails[0] ?? "Unnamed contact";
-  const firstCard = (pick: (card: DirectoryCard) => string | null): string | null => {
-    for (const card of cards) {
-      const value = pick(card)?.trim();
-      if (value) return value;
-    }
-    return null;
+  const field = (pick: (card: DirectoryCard) => string | null): string | null => {
+    const value = primary ? pick(primary)?.trim() : null;
+    return value || null;
   };
   return {
     id,
     displayName,
-    firstName: firstCard((card) => card.firstName),
-    lastName: firstCard((card) => card.lastName),
-    organization: firstCard((card) => card.organization),
-    notes: firstCard((card) => card.notes),
+    firstName: field((card) => card.firstName),
+    lastName: field((card) => card.lastName),
+    organization: field((card) => card.organization),
+    notes: field((card) => card.notes),
     phones: uniquePhones(cards),
     emails,
+    matchEmails,
     fromAddressBook: cards.length > 0,
     fromMail: cluster.hasMail,
     lastInteractionAt: cluster.lastMailAt,
@@ -199,8 +253,12 @@ function normalizeMailAddresses(mail: MailAddress[], own: Set<string>): Map<stri
 
 /**
  * Builds one person per cluster of address-book cards and mail addresses. Emails
- * shared by cards or matching a card address are merged. Names alone never merge.
- * Same-name people with different addresses stay separate for possibleMatches.
+ * shared by cards or matching a card address merge transitively, so a family or
+ * role mailbox can join distinct people; profile fields then come from the newest
+ * card with a name. Own addresses never identify a contact, so they do not merge
+ * cards, match mail or events, or count as a last interaction. A card that only
+ * lists an own address stays visible. Names alone never merge, and same-name
+ * people with different addresses stay separate for possibleMatches.
  */
 export function mergeDirectory(
   cards: DirectoryCard[],
@@ -209,6 +267,10 @@ export function mergeDirectory(
 ): DirectoryPerson[] {
   const own = new Set([...ownEmails].map(normalizeEmail).filter(Boolean));
   const mailByEmail = normalizeMailAddresses(mail, own);
+  const emailsByCard = cards.map(cardEmails);
+  const matchEmailsByCard = emailsByCard.map((emails) =>
+    emails.filter((email) => !own.has(email)),
+  );
 
   const parent = cards.map((_, index) => index);
   const find = (index: number): number => {
@@ -229,8 +291,8 @@ export function mergeDirectory(
   };
 
   const emailCard = new Map<string, number>();
-  cards.forEach((card, index) => {
-    for (const email of cardEmails(card)) {
+  matchEmailsByCard.forEach((emails, index) => {
+    for (const email of emails) {
       const previous = emailCard.get(email);
       if (previous === undefined) emailCard.set(email, index);
       else union(previous, index);
@@ -242,11 +304,19 @@ export function mergeDirectory(
     const root = find(index);
     let cluster = clusters.get(root);
     if (!cluster) {
-      cluster = { cards: [], emails: new Set(), mailNames: [], lastMailAt: null, hasMail: false };
+      cluster = {
+        cards: [],
+        emails: new Set(),
+        matchEmails: new Set(),
+        mailNames: [],
+        lastMailAt: null,
+        hasMail: false,
+      };
       clusters.set(root, cluster);
     }
     cluster.cards.push(card);
-    for (const email of cardEmails(card)) cluster.emails.add(email);
+    for (const email of emailsByCard[index]!) cluster.emails.add(email);
+    for (const email of matchEmailsByCard[index]!) cluster.matchEmails.add(email);
   });
 
   const mailOnly = new Map<string, Cluster>();
@@ -260,6 +330,7 @@ export function mergeDirectory(
     const cluster: Cluster = {
       cards: [],
       emails: new Set([email]),
+      matchEmails: new Set([email]),
       mailNames: [],
       lastMailAt: null,
       hasMail: false,
@@ -279,8 +350,14 @@ export function mergeDirectory(
   return people;
 }
 
-/** Same-name people with disjoint emails: shown as suggestions, never merged. */
-export function possibleMatches(people: DirectoryPerson[]): Map<string, PossibleMatch[]> {
+/**
+ * Same-name people with disjoint addresses, shown as suggestions and never merged.
+ * Pass `only` to resolve matches for the rows a caller returns and skip the rest.
+ */
+export function possibleMatches(
+  people: DirectoryPerson[],
+  only: readonly DirectoryPerson[] = people,
+): Map<string, PossibleMatches> {
   const byName = new Map<string, DirectoryPerson[]>();
   for (const person of people) {
     for (const name of person.matchNames) {
@@ -289,34 +366,35 @@ export function possibleMatches(people: DirectoryPerson[]): Map<string, Possible
       else byName.set(name, [person]);
     }
   }
-  const emailsById = new Map(people.map((person) => [person.id, new Set(person.emails)]));
-  const result = new Map<string, PossibleMatch[]>();
-  for (const person of people) {
-    const ownEmails = emailsById.get(person.id)!;
+  const emailsById = new Map(people.map((person) => [person.id, new Set(person.matchEmails)]));
+  const result = new Map<string, PossibleMatches>();
+  for (const person of only) {
+    const ownEmails = emailsById.get(person.id) ?? new Set(person.matchEmails);
     const candidates = new Map<string, DirectoryPerson>();
     for (const name of person.matchNames) {
       for (const other of byName.get(name) ?? []) {
         if (other.id === person.id) continue;
-        const otherEmails = emailsById.get(other.id)!;
+        const otherEmails = emailsById.get(other.id) ?? new Set(other.matchEmails);
         if ([...otherEmails].some((email) => ownEmails.has(email))) continue;
         candidates.set(other.id, other);
       }
     }
     if (candidates.size === 0) continue;
-    result.set(
-      person.id,
-      [...candidates.values()]
-        .toSorted(
-          (a, b) =>
-            foldName(a.displayName).localeCompare(foldName(b.displayName)) ||
-            a.id.localeCompare(b.id),
-        )
-        .map((other) => ({
-          id: other.id,
-          displayName: other.displayName,
-          email: other.emails[0] ?? null,
-        })),
-    );
+    const matches = [...candidates.values()]
+      .toSorted(
+        (a, b) =>
+          foldName(a.displayName).localeCompare(foldName(b.displayName)) ||
+          a.id.localeCompare(b.id),
+      )
+      .map((other) => ({
+        id: other.id,
+        displayName: other.displayName,
+        email: other.matchEmails[0] ?? other.emails[0] ?? null,
+      }));
+    result.set(person.id, {
+      items: matches.slice(0, POSSIBLE_MATCH_LIMIT),
+      total: matches.length,
+    });
   }
   return result;
 }
