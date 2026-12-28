@@ -6,9 +6,10 @@ import { PRIVACY_RULES, pseudonymize, restore, UNTRUSTED_RULES } from "@atlas/pr
 import { asc, eq } from "drizzle-orm";
 
 import { createProposal, type Proposal } from "../approvals/service";
-import { createCapabilityRegistry } from "../capabilities";
+import { CapabilityRegistry } from "../capabilities/registry";
 import { getThread } from "./inbox";
 import type { MailPrivacyConfig } from "./privacy-config";
+import { sendEmailType } from "./proposal";
 import {
   ask,
   headersPrompt,
@@ -31,6 +32,9 @@ export type DraftOptions = {
   privacy: MailPrivacyConfig;
   /** App ENCRYPTION_KEY, seals the per-thread vault. */
   key: Uint8Array;
+  actor?: Proposal["actor"];
+  /** Replaying the same chat tool call maps to the same proposal. */
+  idempotencyKey?: string;
 };
 
 const lengthGuide = {
@@ -69,7 +73,7 @@ export async function draftReply(
   ai: AIProvider,
   userId: string,
   threadId: string,
-  { tone, length, instructions, privacy, key }: DraftOptions,
+  { tone, length, instructions, privacy, key, actor = "user", idempotencyKey }: DraftOptions,
 ): Promise<Proposal> {
   const detail = await getThread(db, userId, threadId);
   const [thread] = await db.select().from(mailThreads).where(eq(mailThreads.id, threadId));
@@ -129,13 +133,13 @@ export async function draftReply(
     db,
     {
       userId,
-      actor: "user",
+      actor,
       actionType: "send_email",
       summary: `Reply to ${own ? to[0] : (sender?.name ?? sender?.address)}: ${subject}`.slice(
         0,
         500,
       ),
-      idempotencyKey: `send_email:${threadId}:${crypto.randomUUID()}`,
+      idempotencyKey: idempotencyKey ?? `send_email:${threadId}:${crypto.randomUUID()}`,
       payload: {
         accountId: detail.accountId,
         threadId,
@@ -148,6 +152,8 @@ export async function draftReply(
         references: [last.inReplyTo, last.messageId].flatMap((id) => id ?? []),
       },
     },
-    createCapabilityRegistry({ db, encryptionKey: key }),
+    new CapabilityRegistry([
+      { name: "mail", proposalTypes: [sendEmailType({ db, encryptionKey: key })] },
+    ]),
   );
 }

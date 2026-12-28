@@ -8,6 +8,8 @@ export type Tool = {
   definition: ToolDefinition;
   /** Must not send anything. Outgoing actions only go through the approval queue. */
   run(args: Record<string, unknown>, call: ToolCall): Promise<unknown>;
+  /** Restores masked values in the assistant answer, keeping tool results masked for the model. */
+  restoreText?(text: string): string;
 };
 
 export type ToolContext = { db: Database; userId: string; sessionId: string };
@@ -18,6 +20,8 @@ export type ProposalType = {
   schema: z.ZodType<Record<string, unknown>>;
   preview(payload: Record<string, unknown>): string;
   execute(payload: Record<string, unknown>, proposal: Proposal): Promise<unknown>;
+  /** Safe representation of a proposal for chat tools. Defaults to the full row. */
+  modelView?(proposal: Proposal): unknown | Promise<unknown>;
   /**
    * Projects the execution result to the fields safe for the PROPOSAL_EXECUTED audit event.
    * Return undefined to audit no result. Without this hook nothing from the result is audited.

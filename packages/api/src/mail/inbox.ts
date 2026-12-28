@@ -117,6 +117,8 @@ export async function listThreads(
   opts: {
     category?: TriageCategory;
     accountId?: string;
+    /** Matches a participant name or address in From, To or Cc. */
+    participant?: string;
     /** `inbox` keeps threads with a message in INBOX (Gmail: the `\Inbox` label). */
     scope?: "inbox" | "all";
     limit: number;
@@ -133,6 +135,9 @@ export async function listThreads(
         eq(mailAccounts.userId, userId),
         opts.category ? eq(mailThreads.triageCategory, opts.category) : undefined,
         opts.accountId ? eq(mailThreads.accountId, opts.accountId) : undefined,
+        opts.participant
+          ? sql`exists (select 1 from ${mailMessages} where ${mailMessages.threadId} = ${mailThreads.id} and (${mailMessages.from}::text ilike ${`%${opts.participant}%`} or ${mailMessages.to}::text ilike ${`%${opts.participant}%`} or ${mailMessages.cc}::text ilike ${`%${opts.participant}%`}))`
+          : undefined,
         opts.scope === "all"
           ? undefined
           : sql`exists (select 1 from ${mailMessages} where ${mailMessages.threadId} = ${mailThreads.id} and ${inInbox})`,
