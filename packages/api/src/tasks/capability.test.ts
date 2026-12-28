@@ -250,7 +250,7 @@ describe("task capability", () => {
     const other = createTasksCapability({ db, registry: otherRegistry, now });
     const otherTools = Object.fromEntries(
       other
-        .tools!({ db, userId: "u2", sessionId: "s2" })!
+        .tools!({ db, userId: "u2", sessionId: "s2", registry: otherRegistry })!
         .map((tool) => [tool.definition.name, tool]),
     );
     const result = await otherTools.complete_task!.run(
