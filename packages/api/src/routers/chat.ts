@@ -7,6 +7,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { audit } from "evlog";
 import { z } from "zod";
 
+import { createCapabilityRegistry } from "../capabilities";
 import { runToolLoop, type ChatEvent } from "../chat/loop";
 import { createChatTools } from "../chat/tools";
 import { protectedProcedure } from "../index";
@@ -115,6 +116,7 @@ export const chatRouter = {
         .values({ sessionId: input.sessionId, role: "user", content: input.content });
       const history = toHistory(await loadMessages(db, input.sessionId));
 
+      const registry = createCapabilityRegistry({ db, encryptionKey: context.encryptionKey });
       yield* runToolLoop({
         history,
         streamChat: (messages, tools) => ai.streamChat(messages, tools, input.sessionId),
@@ -122,6 +124,7 @@ export const chatRouter = {
           db,
           userId: context.session.user.id,
           sessionId: input.sessionId,
+          registry,
         }),
         async saveAssistant(content, toolResults) {
           const [message] = await db

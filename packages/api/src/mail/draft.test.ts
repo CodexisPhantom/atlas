@@ -5,14 +5,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 
 import { decide, executeProposal } from "../approvals/service";
+import { CapabilityRegistry } from "../capabilities/registry";
 import { createTestDb } from "../test-db";
 import { createMailAccount } from "./accounts";
-import { openMailConnector, type MailConnectionConfig } from "./connector";
+import { createMailCapability } from "./capability";
+import { openMailConnector, type MailConnectionConfig, type MailConnector } from "./connector";
 import { draftReply } from "./draft";
 import { imapFixtures, startFakeImap, startFakeSmtp, type FakeServer } from "./fixtures";
 import { MailThreadNotFoundError } from "./inbox";
 import { HEADERS_ONLY, type MailPrivacyConfig } from "./privacy-config";
-import { createExecutors } from "./send";
 
 const key = new Uint8Array(32).fill(7);
 const PSEUDO: MailPrivacyConfig = { ...HEADERS_ONLY, content: "pseudonymized" };
@@ -143,6 +144,15 @@ describe("send_email executor", () => {
     servers = [];
   });
 
+  function mailExecutors(
+    db: Database,
+    open: (config: MailConnectionConfig) => Promise<MailConnector>,
+  ) {
+    return new CapabilityRegistry([
+      createMailCapability({ db, encryptionKey: key, open }),
+    ]).executors();
+  }
+
   function fakeMail(provider: "gmail" | "infomaniak" = "gmail") {
     const imap = startFakeImap(imapFixtures[provider], credentials);
     const smtp = startFakeSmtp("smtp.test", credentials);
@@ -166,7 +176,7 @@ describe("send_email executor", () => {
   test("sends once with a deterministic Message-ID, even when executed repeatedly", async () => {
     const { db, threadId } = await seed();
     const { smtp, open } = fakeMail();
-    const executors = createExecutors(db, key, open);
+    const executors = mailExecutors(db, open);
     const p = await approved(db, threadId);
     const runs = await Promise.all([1, 2, 3].map(() => executeProposal(db, p.id, executors)));
     await executeProposal(db, p.id, executors);
@@ -187,7 +197,7 @@ describe("send_email executor", () => {
     const { db, threadId } = await seed();
     const { imap, open } = fakeMail();
     const p = await approved(db, threadId);
-    await executeProposal(db, p.id, createExecutors(db, key, open));
+    await executeProposal(db, p.id, mailExecutors(db, open));
     expect(imap.appended).toHaveLength(0);
   });
 
@@ -195,7 +205,7 @@ describe("send_email executor", () => {
     const { db, threadId } = await seed("infomaniak");
     const { imap, smtp, open } = fakeMail("infomaniak");
     const p = await approved(db, threadId);
-    const done = await executeProposal(db, p.id, createExecutors(db, key, open));
+    const done = await executeProposal(db, p.id, mailExecutors(db, open));
     expect(done.result).toMatchObject({ savedToSent: true });
     expect(imap.appended).toHaveLength(1);
     expect(imap.appended[0]).toMatchObject({ folder: "Sent", flags: ["\\Seen"] });
@@ -209,7 +219,7 @@ describe("send_email executor", () => {
       throw new Error("SMTP down");
     };
     const p = await approved(db, threadId);
-    const done = await executeProposal(db, p.id, createExecutors(db, key, open));
+    const done = await executeProposal(db, p.id, mailExecutors(db, open));
     expect(done).toMatchObject({ status: "failed", error: "SMTP down" });
   });
 
@@ -217,7 +227,7 @@ describe("send_email executor", () => {
     const { db, threadId } = await seed();
     const { smtp, open } = fakeMail();
     const p = await approved(db, threadId, { to: ["not-an-email"] });
-    const done = await executeProposal(db, p.id, createExecutors(db, key, open));
+    const done = await executeProposal(db, p.id, mailExecutors(db, open));
     expect(done.status).toBe("failed");
     expect(smtp.sent).toHaveLength(0);
   });
@@ -226,7 +236,7 @@ describe("send_email executor", () => {
     const { db, threadId } = await seed();
     const { smtp, open } = fakeMail();
     const p = await approved(db, threadId, { accountId: "someone-elses" });
-    const done = await executeProposal(db, p.id, createExecutors(db, key, open));
+    const done = await executeProposal(db, p.id, mailExecutors(db, open));
     expect(done.status).toBe("failed");
     expect(smtp.sent).toHaveLength(0);
   });

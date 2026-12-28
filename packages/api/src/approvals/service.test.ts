@@ -1,7 +1,9 @@
 import type { Database } from "@atlas/db";
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mockAudit } from "evlog";
+import { z } from "zod";
 
+import { CapabilityRegistry } from "../capabilities/registry";
 import { createTestDb } from "../test-db";
 import {
   createProposal,
@@ -15,6 +17,19 @@ import { InvalidTransitionError } from "./state";
 
 let db: Database;
 const userId = "u1";
+const registry = new CapabilityRegistry([
+  {
+    name: "test",
+    proposalTypes: [
+      {
+        actionType: "send_email",
+        schema: z.object({}).loose(),
+        preview: () => "Email",
+        execute: async () => null,
+      },
+    ],
+  },
+]);
 
 beforeAll(async () => {
   db = await createTestDb(userId);
@@ -22,15 +37,19 @@ beforeAll(async () => {
 
 let keys = 0;
 function proposal(overrides: Partial<NewProposal> = {}) {
-  return createProposal(db, {
-    userId,
-    actor: "chat",
-    actionType: "send_email",
-    summary: "Email Marie",
-    payload: { to: "marie@test.dev" },
-    idempotencyKey: `key-${++keys}`,
-    ...overrides,
-  });
+  return createProposal(
+    db,
+    {
+      userId,
+      actor: "chat",
+      actionType: "send_email",
+      summary: "Email Marie",
+      payload: { to: "marie@test.dev" },
+      idempotencyKey: `key-${++keys}`,
+      ...overrides,
+    },
+    registry,
+  );
 }
 
 function countingExecutor(run: () => Promise<unknown> = async () => ({ sent: true })) {
