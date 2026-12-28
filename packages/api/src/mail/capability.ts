@@ -20,7 +20,9 @@ export const sendEmailSchema = z.object({
 
 const asText = (value: unknown) => (typeof value === "string" ? value : "");
 const asAddresses = (value: unknown) =>
-  (Array.isArray(value) ? value : typeof value === "string" ? [value] : []).map(String);
+  (Array.isArray(value) ? value : typeof value === "string" ? [value] : []).filter(
+    (item): item is string => typeof item === "string" && item.trim().length > 0,
+  );
 
 /** Readable queue preview, tolerant of an edited payload that no longer parses. */
 function previewEmail(payload: Record<string, unknown>): string {
@@ -57,6 +59,7 @@ function sendEmailType({ db, encryptionKey: key, open }: MailCapabilityOptions):
     actionType: "send_email",
     schema: sendEmailSchema,
     preview: previewEmail,
+    auditResult: () => undefined,
     async execute(payload, proposal) {
       const parsed = sendEmailSchema.safeParse(payload);
       if (!parsed.success) {

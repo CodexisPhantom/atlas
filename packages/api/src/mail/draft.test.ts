@@ -3,6 +3,7 @@ import type { Database } from "@atlas/db";
 import { mailMessages, mailThreads } from "@atlas/db/schema/mail";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { mockAudit } from "evlog";
 
 import { decide, executeProposal } from "../approvals/service";
 import { CapabilityRegistry } from "../capabilities/registry";
@@ -191,6 +192,28 @@ describe("send_email executor", () => {
       rejected: [],
       savedToSent: false,
     });
+  });
+
+  test("the executed audit keeps the body and recipients out", async () => {
+    const { db, threadId } = await seed();
+    const { open } = fakeMail();
+    const p = await approved(db, threadId);
+    const captured = mockAudit();
+    try {
+      const done = await executeProposal(db, p.id, mailExecutors(db, open));
+      expect(done.status).toBe("executed");
+      const executed = captured.assertAudit({
+        action: "atlas.PROPOSAL_EXECUTED",
+        outcome: "success",
+        target: { type: "proposal", id: p.id },
+      });
+      expect(executed.changes).toBeUndefined();
+      const serialized = JSON.stringify(executed);
+      expect(serialized).not.toContain("ann@x.com");
+      expect(serialized).not.toContain("Will do.");
+    } finally {
+      captured.restore();
+    }
   });
 
   test("Gmail files its own copy: nothing is appended to Sent", async () => {

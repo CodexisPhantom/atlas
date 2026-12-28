@@ -37,8 +37,7 @@ export class CapabilityRegistry {
   preview(actionType: string, payload: Record<string, unknown>): string | null {
     const definition = this.#proposalTypes.get(actionType);
     if (!definition) return null;
-    const parsed = definition.schema.safeParse(payload);
-    return definition.preview(parsed.success ? parsed.data : payload);
+    return definition.preview(payload);
   }
 
   tools(context: ToolContext): Tool[] {
@@ -46,10 +45,13 @@ export class CapabilityRegistry {
   }
 
   executors(): Record<string, Executor> {
-    const executors: Record<string, Executor> = {};
+    const executors = Object.create(null) as Record<string, Executor>;
     for (const definition of this.#proposalTypes.values()) {
-      executors[definition.actionType] = (payload, proposal) =>
-        definition.execute(payload, proposal);
+      const execute: Executor = (payload, proposal) => definition.execute(payload, proposal);
+      if (definition.auditResult) {
+        execute.auditResult = (result) => definition.auditResult!(result);
+      }
+      executors[definition.actionType] = execute;
     }
     return executors;
   }

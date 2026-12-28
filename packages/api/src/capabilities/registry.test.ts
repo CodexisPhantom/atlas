@@ -67,7 +67,11 @@ function fakeCapability(registry: CapabilityRegistry, executed: string[]): Capab
         async execute(payload, proposal) {
           const note = noteSchema.parse(payload);
           executed.push(proposal.id);
-          return { title: note.title };
+          return { title: note.title, body: note.body };
+        },
+        auditResult(result) {
+          const { title } = result as { title: string };
+          return { title };
         },
       },
     ],
@@ -118,7 +122,10 @@ describe("capability registry", () => {
 
       await decide(db, createdId, userId, { event: "approve" });
       const done = await executeProposal(db, createdId, registry.executors());
-      expect(done).toMatchObject({ status: "executed", result: { title: "Groceries" } });
+      expect(done).toMatchObject({
+        status: "executed",
+        result: { title: "Groceries", body: "Milk" },
+      });
       expect(executed).toEqual([createdId]);
 
       const executedAudit = captured.assertAudit({
@@ -164,10 +171,57 @@ describe("capability registry", () => {
     expect(registry.preview("missing_type", {})).toBeNull();
   });
 
+  test("preview receives the raw payload without stripping extra fields", () => {
+    const registry = createCapabilityRegistry({ db, encryptionKey: key });
+    registry.register({
+      name: "extra",
+      proposalTypes: [
+        {
+          actionType: "extra_type",
+          schema: z.object({ title: z.string() }),
+          preview: (payload) => `${String(payload.title)}:${String(payload.extra)}`,
+          execute: async () => null,
+        },
+      ],
+    });
+    expect(registry.preview("extra_type", { title: "A", extra: "B" })).toBe("A:B");
+  });
+
+  test("duplicate tool names and core tool names are rejected", () => {
+    const duplicate = createCapabilityRegistry({ db, encryptionKey: key });
+    duplicate.register({
+      name: "dupes",
+      tools: () => [
+        { definition: { name: "same", description: "", parameters: {} }, run: async () => null },
+        { definition: { name: "same", description: "", parameters: {} }, run: async () => null },
+      ],
+    });
+    expect(() => createChatTools({ db, userId, sessionId: "s3", registry: duplicate })).toThrow(
+      'Tool "same" is already registered',
+    );
+
+    const collision = createCapabilityRegistry({ db, encryptionKey: key });
+    collision.register({
+      name: "collision",
+      tools: () => [
+        {
+          definition: { name: "create_proposal", description: "", parameters: {} },
+          run: async () => null,
+        },
+      ],
+    });
+    expect(() => createChatTools({ db, userId, sessionId: "s4", registry: collision })).toThrow(
+      'Tool "create_proposal" is already registered',
+    );
+  });
+
   test("send_email is registered with a schema, preview and executor", () => {
     const registry = createCapabilityRegistry({ db, encryptionKey: key });
     expect(registry.proposalType("send_email")).toBeDefined();
-    expect(registry.executors().send_email).toBeFunction();
+    const executors = registry.executors();
+    expect(executors.send_email).toBeFunction();
+    expect(executors.send_email?.auditResult).toBeFunction();
+    expect(Object.getPrototypeOf(executors)).toBeNull();
 
     const preview = registry.preview("send_email", {
       accountId: "acc1",
@@ -199,5 +253,29 @@ describe("capability registry", () => {
         ],
       }),
     ).toThrow('Proposal type "create_note" is already registered');
+  });
+
+  test("send_email preview truncates text, falls back to body and skips empty lines", () => {
+    const registry = createCapabilityRegistry({ db, encryptionKey: key });
+    const preview = registry.preview("send_email", { subject: "Notes", body: "Fallback body" });
+    expect(preview).toContain("Subject: Notes");
+    expect(preview).toContain("Fallback body");
+
+    const truncated = registry.preview("send_email", { text: "x".repeat(300) });
+    expect(truncated).toBe(`${"x".repeat(280)}...`);
+    expect(truncated).not.toContain("x".repeat(281));
+
+    expect(registry.preview("send_email", { to: "", cc: "", subject: "", text: "" })).toBe(
+      "Send email",
+    );
+    expect(registry.preview("send_email", { to: ["", null], subject: "Hi" })).toBe("Subject: Hi");
+  });
+
+  test("the create_proposal tool documents registered payload schemas", () => {
+    const registry = createCapabilityRegistry({ db, encryptionKey: key });
+    const tools = createChatTools({ db, userId, sessionId: "s5", registry });
+    const create = tools.find((tool) => tool.definition.name === "create_proposal")!;
+    expect(create.definition.description).toContain("send_email");
+    expect(create.definition.description).toContain("accountId");
   });
 });

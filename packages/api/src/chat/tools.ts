@@ -1,4 +1,5 @@
 import { proposalStatuses } from "@atlas/db/schema/proposals";
+import { z } from "zod";
 
 import type { CapabilityRegistry } from "../capabilities/registry";
 import type { Tool, ToolContext } from "../capabilities/types";
@@ -16,13 +17,12 @@ export type { Tool } from "../capabilities/types";
 export type ChatToolContext = ToolContext & { registry: CapabilityRegistry };
 
 /** What the model sees of a proposal. */
-function view(registry: CapabilityRegistry, proposal: Proposal) {
+function view(proposal: Proposal) {
   const { id, actionType, summary, payload, status, actor, result, error, createdAt } = proposal;
   return {
     id,
     actionType,
     summary,
-    preview: registry.preview(actionType, payload),
     payload,
     status,
     actor,
@@ -45,13 +45,18 @@ const asObject = (value: unknown) =>
  */
 export function createChatTools({ db, userId, sessionId, registry }: ChatToolContext): Tool[] {
   const actionTypes = registry.proposalTypes().map((definition) => definition.actionType);
+  const actionSchemas = registry.proposalTypes().map((definition) => {
+    const schema = z.toJSONSchema(definition.schema);
+    return `${definition.actionType}: ${JSON.stringify(schema)}`;
+  });
   const core: Tool[] = [
     {
       definition: {
         name: "create_proposal",
         description:
           "Propose an action for the user to approve. Nothing happens until the user approves " +
-          `it in the queue. Registered action types: ${actionTypes.join(", ") || "none"}.`,
+          `it in the queue. Registered action types: ${actionTypes.join(", ") || "none"}.` +
+          (actionSchemas.length ? ` Payload schemas: ${actionSchemas.join("; ")}.` : ""),
         parameters: {
           type: "object",
           properties: {
@@ -84,7 +89,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
             },
             registry,
           );
-          return view(registry, proposal);
+          return view(proposal);
         } catch (error) {
           if (error instanceof UnknownProposalTypeError) return { error: error.message };
           throw error;
@@ -107,7 +112,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
       async run(args) {
         const status = proposalStatuses.find((candidate) => candidate === args.status);
         const rows = await listProposals(db, userId, status);
-        return { proposals: rows.slice(0, 50).map((proposal) => view(registry, proposal)) };
+        return { proposals: rows.slice(0, 50).map((proposal) => view(proposal)) };
       },
     },
     {
@@ -123,7 +128,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
       async run(args) {
         const id = asString(args.id);
         if (!id) return { error: "id must be a string" };
-        return view(registry, await getProposal(db, id, userId, "chat"));
+        return view(await getProposal(db, id, userId, "chat"));
       },
     },
     {
@@ -149,9 +154,16 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         const payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
         const edited = await decide(db, id, userId, { event: "edit", summary, payload }, "chat");
-        return view(registry, edited);
+        return view(edited);
       },
     },
   ];
-  return [...core, ...registry.tools({ db, userId, sessionId })];
+  const tools = [...core, ...registry.tools({ db, userId, sessionId })];
+  const names = new Set<string>();
+  for (const tool of tools) {
+    const { name } = tool.definition;
+    if (names.has(name)) throw new Error(`Tool "${name}" is already registered`);
+    names.add(name);
+  }
+  return tools;
 }
