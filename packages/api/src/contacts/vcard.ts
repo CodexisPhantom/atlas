@@ -162,7 +162,7 @@ function decodeQuotedPrintable(value: string, charset: string): string {
   }
   let decoder: TextDecoder;
   try {
-    decoder = new TextDecoder(charset || "utf-8");
+    decoder = new TextDecoder((charset || "utf-8") as ConstructorParameters<typeof TextDecoder>[0]);
   } catch {
     decoder = new TextDecoder("utf-8");
   }

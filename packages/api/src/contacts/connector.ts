@@ -1,10 +1,13 @@
 import type { CardProvider } from "@atlas/db/schema/contacts";
+import { XMLParser } from "fast-xml-parser";
 
-import { parseVCard, toVCard, type ContactDraft, type ParsedVCard } from "./vcard";
+import { mergeVCard, parseVCard, toVCard, type ContactDraft, type ParsedVCard } from "./vcard";
 
 export type CardConnectionConfig = {
   serverUrl: string;
   auth: { user: string; pass: string };
+  timeoutMs?: number;
+  maxResponseBytes?: number;
 };
 
 /** Infomaniak CardDAV uses Basic auth with an app password. Google CardDAV requires OAuth 2.0. */
@@ -70,10 +73,13 @@ export function cardErrorMessage(error: unknown): string {
   return e?.message ?? String(error);
 }
 
-const TAG_PREFIX = "(?:[A-Za-z_][\\w.-]*:)?";
 const XML_HEADER = '<?xml version="1.0" encoding="utf-8"?>';
 const PROPFIND_NS =
   ' xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:cs="http://calendarserver.org/ns/"';
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_XML_BYTES = 5 * 1024 * 1024;
+const DEFAULT_MAX_VCARD_BYTES = 1024 * 1024;
+const MAX_SYNC_PAGES = 100;
 
 const escapeXml = (value: string): string =>
   value
@@ -83,39 +89,49 @@ const escapeXml = (value: string): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
 
-const decodeXml = (value: string): string =>
-  value
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
+type XmlRecord = Record<string, unknown>;
 
-function elementContents(xml: string, name: string): string[] {
-  const re = new RegExp(
-    `<${TAG_PREFIX}${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${TAG_PREFIX}${name}\\s*>`,
-    "gi",
-  );
-  return Array.from(xml.matchAll(re), (match) => match[1]!);
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: "@_",
+  removeNSPrefix: true,
+  parseTagValue: false,
+  parseAttributeValue: false,
+  trimValues: true,
+  htmlEntities: true,
+  isArray: (_name, path) =>
+    path === "multistatus.response" || path === "multistatus.response.propstat",
+});
+
+const asArray = <T>(value: T | T[] | undefined | null): T[] =>
+  value == null ? [] : Array.isArray(value) ? value : [value];
+
+const asRecord = (value: unknown): XmlRecord =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as XmlRecord)
+    : {};
+
+function textOf(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const text = textOf(item);
+      if (text !== undefined) return text;
+    }
+    return undefined;
+  }
+  const text = asRecord(value)["#text"];
+  if (typeof text === "string" || typeof text === "number") return String(text);
+  return undefined;
 }
 
-function elementContent(xml: string, name: string): string | undefined {
-  return elementContents(xml, name)[0];
-}
-
-function elementText(xml: string, name: string): string | undefined {
-  const content = elementContent(xml, name);
-  return content === undefined ? undefined : decodeXml(content.replace(/<[^>]+>/g, "").trim());
-}
-
-function stripElements(xml: string, name: string): string {
-  return xml.replace(
-    new RegExp(`<${TAG_PREFIX}${name}(?:\\s[^>]*)?>[\\s\\S]*?<\\/${TAG_PREFIX}${name}\\s*>`, "gi"),
-    "",
-  );
+function parseXml(xml: string): XmlRecord {
+  try {
+    return asRecord(parser.parse(xml) as unknown);
+  } catch {
+    return {};
+  }
 }
 
 function parseStatus(value: string | undefined): number | undefined {
@@ -124,72 +140,157 @@ function parseStatus(value: string | undefined): number | undefined {
 }
 
 function normalizeHref(baseUrl: string, value: string): string {
-  const url = new URL(value, baseUrl);
+  const base = new URL(baseUrl);
+  const url = new URL(value, base);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new CardDavError("CardDAV refused a non-HTTP URL");
+  }
+  if (url.origin !== base.origin) {
+    throw new CardDavError("CardDAV refused a cross-origin URL");
+  }
   return `${url.pathname}${url.search}`;
 }
 
 type DavProps = {
   displayName?: string;
-  resourceType?: string;
+  isAddressBook: boolean;
   ctag?: string;
   etag?: string;
   currentUserPrincipal?: string;
   addressbookHomeSet?: string;
 };
 
-type DavResponse = { href: string; status?: number; props: DavProps };
+type DavResponse = {
+  href: string;
+  status?: number;
+  props: DavProps;
+  truncated: boolean;
+};
 
-function parseProps(propXml: string, requestUrl: string): DavProps {
-  const props: DavProps = {};
-  const displayName = elementText(propXml, "displayname");
+function parseProps(propValue: unknown, requestUrl: string): DavProps {
+  const prop = asRecord(propValue);
+  const props: DavProps = { isAddressBook: false };
+  const displayName = textOf(prop.displayname);
   if (displayName !== undefined) props.displayName = displayName;
-  const resourceType = elementContent(propXml, "resourcetype");
-  if (resourceType !== undefined) props.resourceType = resourceType;
-  const ctag = elementText(propXml, "getctag");
+  const resourceTypes = asArray(prop.resourcetype).map(asRecord);
+  props.isAddressBook = resourceTypes.some((type) => "addressbook" in type);
+  const ctag = textOf(prop.getctag);
   if (ctag !== undefined) props.ctag = ctag;
-  const etag = elementText(propXml, "getetag");
+  const etag = textOf(prop.getetag);
   if (etag !== undefined) props.etag = etag;
-  const principal = elementContent(propXml, "current-user-principal");
+  const principal = prop["current-user-principal"];
   if (principal !== undefined) {
-    const href = elementText(principal, "href");
+    const href = textOf(asRecord(principal).href);
     if (href) props.currentUserPrincipal = normalizeHref(requestUrl, href);
   }
-  const home = elementContent(propXml, "addressbook-home-set");
+  const home = prop["addressbook-home-set"];
   if (home !== undefined) {
-    const href = elementText(home, "href");
+    const href = textOf(asRecord(home).href);
     if (href) props.addressbookHomeSet = normalizeHref(requestUrl, href);
   }
   return props;
 }
 
-function parseMultistatus(xml: string, requestUrl: string): DavResponse[] {
-  return elementContents(xml, "response").map((block) => {
-    const hrefRaw = elementText(block, "href");
+type Multistatus = { responses: DavResponse[]; syncToken?: string };
+
+function parseMultistatus(xml: string, requestUrl: string): Multistatus {
+  const multistatus = asRecord(parseXml(xml).multistatus);
+  const responses: DavResponse[] = [];
+  for (const raw of asArray(multistatus.response)) {
+    const response = asRecord(raw);
+    const hrefRaw = textOf(response.href);
     if (!hrefRaw) throw new CardDavError("CardDAV response is missing an href");
-    const props: DavProps = {};
-    for (const propstat of elementContents(block, "propstat")) {
-      const status = parseStatus(elementText(propstat, "status")) ?? 200;
+    const props: DavProps = { isAddressBook: false };
+    for (const rawPropstat of asArray(response.propstat)) {
+      const propstat = asRecord(rawPropstat);
+      const status = parseStatus(textOf(propstat.status)) ?? 200;
       if (status < 200 || status >= 300) continue;
-      const propXml = elementContent(propstat, "prop");
-      if (propXml) Object.assign(props, parseProps(propXml, requestUrl));
+      Object.assign(props, parseProps(propstat.prop, requestUrl));
     }
-    const status = parseStatus(elementText(stripElements(block, "propstat"), "status"));
-    return { href: normalizeHref(requestUrl, hrefRaw), status, props };
-  });
+    const status = parseStatus(textOf(response.status));
+    const error = asRecord(response.error);
+    const truncated =
+      status === 507 || "number-of-matches-within-limits" in error;
+    responses.push({
+      href: normalizeHref(requestUrl, hrefRaw),
+      status,
+      props,
+      truncated,
+    });
+  }
+  const rawToken = textOf(multistatus["sync-token"]);
+  const syncToken = rawToken?.trim() || undefined;
+  return { responses, ...(syncToken ? { syncToken } : {}) };
+}
+
+type ErrorInfo = { message?: string; validSyncToken: boolean };
+
+function parseError(xml: string): ErrorInfo {
+  const error = asRecord(parseXml(xml).error);
+  const rawMessage = textOf(error.message);
+  const message = rawMessage?.trim();
+  return {
+    ...(message ? { message: message.slice(0, 200) } : {}),
+    validSyncToken: "valid-sync-token" in error,
+  };
 }
 
 type HttpResult = { status: number; headers: Headers; text: string };
 
-function errorDetail(xml: string): string | undefined {
-  const message = elementText(xml, "message");
-  return message ? message.slice(0, 200) : undefined;
+function decodeBody(bytes: Uint8Array, contentType: string | null): string {
+  const match = /charset\s*=\s*"?([^";]+)"?/i.exec(contentType ?? "");
+  const charset = match?.[1]?.trim() || "utf-8";
+  try {
+    return new TextDecoder(charset as ConstructorParameters<typeof TextDecoder>[0]).decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
+async function readLimited(response: Response, maxBytes: number): Promise<string> {
+  const lengthHeader = response.headers.get("content-length");
+  if (lengthHeader !== null) {
+    const length = Number(lengthHeader);
+    if (Number.isFinite(length) && length > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new CardDavError(`CardDAV response exceeded ${maxBytes} bytes`);
+    }
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new CardDavError(`CardDAV response exceeded ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return decodeBody(bytes, response.headers.get("content-type"));
 }
 
 /** Opens a CardDAV session and discovers the principal and address book home. */
 export async function openCardConnector(config: CardConnectionConfig): Promise<CardConnector> {
   const root = new URL(config.serverUrl);
+  if (root.protocol !== "https:" && root.protocol !== "http:") {
+    throw new CardDavError("CardDAV server URL must use http or https");
+  }
   if (!root.pathname.endsWith("/")) root.pathname += "/";
   const base = root.href;
+  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const xmlMaxBytes = config.maxResponseBytes ?? DEFAULT_MAX_XML_BYTES;
+  const vcardMaxBytes = config.maxResponseBytes ?? DEFAULT_MAX_VCARD_BYTES;
   const authorization = `Basic ${Buffer.from(
     `${config.auth.user}:${config.auth.pass}`,
     "utf8",
@@ -198,33 +299,54 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
   async function request(
     method: string,
     href: string,
-    options: { body?: string; headers?: Record<string, string> } = {},
+    options: { body?: string; headers?: Record<string, string>; maxBytes?: number } = {},
   ): Promise<HttpResult> {
     let url = new URL(href, base);
+    let requestMethod = method;
+    let body = options.body;
+    const headers: Record<string, string> = { ...(options.headers ?? {}) };
     for (let redirects = 0; redirects <= 5; redirects++) {
       const response = await fetch(url, {
-        method,
-        headers: { Authorization: authorization, ...options.headers },
-        body: options.body,
+        method: requestMethod,
+        headers: { Authorization: authorization, ...headers },
+        body,
         redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get("location");
         if (!location) {
+          await response.body?.cancel().catch(() => {});
           throw new CardDavError(
             `CardDAV redirect without Location (HTTP ${response.status})`,
             response.status,
           );
         }
         const next = new URL(location, url);
+        if (next.protocol !== "http:" && next.protocol !== "https:") {
+          await response.body?.cancel().catch(() => {});
+          throw new CardDavError("CardDAV refused a non-HTTP redirect");
+        }
         if (next.origin !== root.origin) {
+          await response.body?.cancel().catch(() => {});
           throw new CardDavError("CardDAV refused a cross-origin redirect");
+        }
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 303) {
+          requestMethod = "GET";
+          body = undefined;
+          for (const key of Object.keys(headers)) {
+            if (key.toLowerCase() === "content-type") delete headers[key];
+          }
         }
         url = next;
         continue;
       }
-      if (response.status === 401) throw new CardDavAuthError(401);
-      const text = await response.text();
+      if (response.status === 401) {
+        await response.body?.cancel().catch(() => {});
+        throw new CardDavAuthError(401);
+      }
+      const text = await readLimited(response, options.maxBytes ?? xmlMaxBytes);
       return { status: response.status, headers: response.headers, text };
     }
     throw new CardDavError("CardDAV server redirected too many times");
@@ -232,7 +354,7 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
 
   function assertStatus(result: HttpResult, allowed: number[], action: string): void {
     if (allowed.includes(result.status)) return;
-    const detail = errorDetail(result.text);
+    const detail = parseError(result.text).message;
     throw new CardDavError(
       `${action} failed with HTTP ${result.status}${detail ? `: ${detail}` : ""}`,
       result.status,
@@ -245,7 +367,7 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
       body: `${XML_HEADER}<d:propfind${PROPFIND_NS}><d:prop>${props}</d:prop></d:propfind>`,
     });
     assertStatus(result, [200, 207], "CardDAV PROPFIND");
-    return parseMultistatus(result.text, new URL(href, base).href);
+    return parseMultistatus(result.text, new URL(href, base).href).responses;
   }
 
   const principalResponses = await propfind(base, "0", "<d:current-user-principal/>");
@@ -254,8 +376,8 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
     throw new CardDavError("CardDAV server did not return a current-user-principal");
   }
 
-  const principalResponses2 = await propfind(principalHref, "0", "<d:addressbook-home-set/>");
-  const homeSetHref = principalResponses2[0]?.props.addressbookHomeSet;
+  const homeSetResponses = await propfind(principalHref, "0", "<d:addressbook-home-set/>");
+  const homeSetHref = homeSetResponses[0]?.props.addressbookHomeSet;
   if (!homeSetHref) {
     throw new CardDavError("CardDAV server did not return an addressbook-home-set");
   }
@@ -264,12 +386,26 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
     const normalized = normalizeHref(base, href);
     const result = await request("GET", normalized, {
       headers: { Accept: "text/vcard, text/x-vcard" },
+      maxBytes: vcardMaxBytes,
     });
     if (result.status === 404 || result.status === 410) return null;
     assertStatus(result, [200], "Fetching a contact");
+    const contentType = result.headers.get("content-type");
+    if (contentType && !/vcard/i.test(contentType)) {
+      throw new CardDavError(
+        `CardDAV contact response has unexpected content type ${contentType}`,
+        result.status,
+      );
+    }
     const vcard = result.text;
+    let parsed: ParsedVCard;
+    try {
+      parsed = parseVCard(vcard);
+    } catch (error) {
+      throw new CardDavError(`CardDAV contact is not a valid vCard: ${cardErrorMessage(error)}`);
+    }
     return {
-      ...parseVCard(vcard),
+      ...parsed,
       href: normalized,
       etag: result.headers.get("etag") ?? undefined,
       vcard,
@@ -316,14 +452,11 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
         "<d:resourcetype/><d:displayname/><cs:getctag/>",
       );
       const books: AddressBook[] = [];
-      const addressbookTag = new RegExp(`<${TAG_PREFIX}addressbook(?:\\s|/|>)`, "i");
       for (const response of responses) {
         if (response.status !== undefined && (response.status < 200 || response.status >= 300)) {
           continue;
         }
-        if (!response.props.resourceType || !addressbookTag.test(response.props.resourceType)) {
-          continue;
-        }
+        if (!response.props.isAddressBook) continue;
         const book: AddressBook = {
           href: response.href,
           name: response.props.displayName?.trim() || response.href,
@@ -335,35 +468,60 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
     },
 
     async fetchChanges(addressBookHref, syncToken) {
+      const normalizedBook = normalizeHref(base, addressBookHref);
       let reset = syncToken === null;
-      let result = await syncReport(addressBookHref, syncToken);
-      if (result.status === 403 && syncToken !== null && /valid-sync-token/i.test(result.text)) {
+      let token: string | null = syncToken;
+      let result = await syncReport(addressBookHref, token);
+      if (result.status === 403 && token !== null && parseError(result.text).validSyncToken) {
         reset = true;
+        token = null;
         result = await syncReport(addressBookHref, null);
       }
       assertStatus(result, [207], "Fetching contact changes");
       const requestUrl = new URL(addressBookHref, base).href;
-      const responses = parseMultistatus(result.text, requestUrl);
-      const newToken = elementText(stripElements(result.text, "response"), "sync-token");
-      if (!newToken) throw new CardDavError("CardDAV sync response did not include a sync-token");
+      const bookKey = normalizedBook.replace(/\/+(\?|$)/, "$1");
       const changes: CardChange[] = [];
-      for (const response of responses) {
-        const status = response.status;
-        if (status === 404 || status === 410) {
-          changes.push({ type: "delete", href: response.href });
-          continue;
+      let finalToken = "";
+      for (let page = 0; ; page++) {
+        if (page >= MAX_SYNC_PAGES) {
+          throw new CardDavError("CardDAV sync response was truncated too many times");
         }
-        if (status !== undefined && (status < 200 || status >= 300)) continue;
-        const contact = await fetchContact(response.href);
-        if (!contact) {
-          changes.push({ type: "delete", href: response.href });
-          continue;
+        const parsed = parseMultistatus(result.text, requestUrl);
+        if (!parsed.syncToken) {
+          throw new CardDavError("CardDAV sync response did not include a sync-token");
         }
-        const etag = response.props.etag ?? contact.etag;
-        if (etag) contact.etag = etag;
-        changes.push({ type: "put", href: response.href, etag, contact });
+        let truncated = false;
+        for (const response of parsed.responses) {
+          if (response.truncated) {
+            truncated = true;
+            continue;
+          }
+          if (response.href.replace(/\/+(\?|$)/, "$1") === bookKey) continue;
+          const status = response.status;
+          if (status === 404 || status === 410) {
+            changes.push({ type: "delete", href: response.href });
+            continue;
+          }
+          if (status !== undefined && (status < 200 || status >= 300)) continue;
+          const contact = await fetchContact(response.href);
+          if (!contact) {
+            changes.push({ type: "delete", href: response.href });
+            continue;
+          }
+          const etag = contact.etag ?? response.props.etag;
+          if (etag) contact.etag = etag;
+          changes.push({ type: "put", href: response.href, etag, contact });
+        }
+        finalToken = parsed.syncToken;
+        if (!truncated) break;
+        if (parsed.syncToken === token) {
+          throw new CardDavError("CardDAV sync response was truncated without advancing the token");
+        }
+        token = parsed.syncToken;
+        result = await syncReport(addressBookHref, token);
+        assertStatus(result, [207], "Fetching contact changes");
       }
-      return { changes, syncToken: newToken, reset };
+      return { changes, syncToken: finalToken, reset };
     },
 
     fetchContact,
@@ -371,29 +529,40 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
     async createContact(addressBookHref, draft, uid) {
       const normalizedBook = normalizeHref(base, addressBookHref);
       const contactUid = uid ?? draft.uid ?? crypto.randomUUID();
-      const prefix = normalizedBook.endsWith("/") ? normalizedBook : `${normalizedBook}/`;
-      const href = `${prefix}${encodeURIComponent(contactUid)}.vcf`;
+      const bookUrl = new URL(normalizedBook, base);
+      const prefix = bookUrl.pathname.endsWith("/") ? bookUrl.pathname : `${bookUrl.pathname}/`;
+      const href = `${prefix}${encodeURIComponent(contactUid)}.vcf${bookUrl.search}`;
       return putContact(href, toVCard(draft, contactUid), { "If-None-Match": "*" });
     },
 
     async updateContact(href, draft, etag) {
       const normalized = normalizeHref(base, href);
-      let uid = draft.uid;
-      if (!uid) {
-        const existing = await fetchContact(normalized);
-        if (!existing) throw new CardDavError("Contact not found", 404);
-        uid = existing.uid ?? crypto.randomUUID();
+      const existing = await fetchContact(normalized);
+      if (!existing) throw new CardDavError("Contact not found", 404);
+      const uid = draft.uid ?? existing.uid ?? crypto.randomUUID();
+      const precondition = etag ?? existing.etag;
+      if (!precondition) {
+        throw new CardDavError("CardDAV server did not provide an ETag for the contact");
       }
-      const headers: Record<string, string> = {};
-      if (etag) headers["If-Match"] = etag;
-      return putContact(normalized, toVCard(draft, uid), headers);
+      return putContact(normalized, mergeVCard(existing.vcard, draft, uid), {
+        "If-Match": precondition,
+      });
     },
 
     async deleteContact(href, etag) {
       const normalized = normalizeHref(base, href);
-      const headers: Record<string, string> = {};
-      if (etag) headers["If-Match"] = etag;
-      const result = await request("DELETE", normalized, { headers });
+      let precondition = etag;
+      if (!precondition) {
+        const existing = await fetchContact(normalized);
+        if (!existing) return;
+        if (!existing.etag) {
+          throw new CardDavError("CardDAV server did not provide an ETag for the contact");
+        }
+        precondition = existing.etag;
+      }
+      const result = await request("DELETE", normalized, {
+        headers: { "If-Match": precondition },
+      });
       if (result.status === 404 || result.status === 410) return;
       assertStatus(result, [200, 204], "Deleting a contact");
     },
