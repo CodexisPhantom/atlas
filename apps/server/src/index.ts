@@ -12,6 +12,8 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 
 import { createAuditSink } from "./audit";
+import { startCalendarSync } from "./calendar-sync";
+import { startCardSync } from "./card-sync";
 import { createContext } from "./context";
 import { encryptionKey } from "./encryption";
 import { desktopOrigins, ENV } from "./env.server";
@@ -21,7 +23,11 @@ import { ai, auth, db, embedder } from "./services";
 
 // Fail fast at boot on a missing or malformed key.
 const key = encryptionKey();
-if (process.env.NODE_ENV !== "test") startMailSync(db, key, undefined, ai, mailPrivacy, undefined, undefined, embedder);
+if (process.env.NODE_ENV !== "test") {
+  startMailSync(db, key, undefined, ai, mailPrivacy, undefined, undefined, embedder);
+  startCalendarSync(db, key);
+  startCardSync(db, key);
+}
 
 const devDrain = process.env.NODE_ENV === "production" ? undefined : createFsDrain();
 const auditSink = createAuditSink(".audit");

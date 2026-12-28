@@ -1,0 +1,35 @@
+{
+  "runId": "open-decisions-whole-history",
+  "arm": "whole-history",
+  "task": "open-decisions",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "List the three open decisions from the thread and the owner of each.",
+  "messageCount": 52,
+  "promptChars": 12491,
+  "promptSha256": "f2e94711f92bcf0322ddece3fdfb09aa366085f8d6e699376aa797c52fea80be",
+  "usage": {
+    "input": 3956,
+    "output": 276,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 208,
+    "totalTokens": 4232,
+    "costTotal": 0.000759
+  },
+  "iterations": 1,
+  "wallMs": 2693,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "menu": true,
+    "shuttle": true,
+    "budget": true
+  },
+  "finalText": "The three open decisions and owners are:\n\n1. **Menu tasting** — Sofia Almeida  \n2. **Shuttle bus** — Luca Ferrari  \n3. **Budget cap** — Priya Nair (still needs a decision on whether the cap includes travel or only the venue)\n\nSources: th-024 and th-027.",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

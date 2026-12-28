@@ -1,0 +1,63 @@
+{
+  "runId": "meeting-targeted",
+  "arm": "targeted",
+  "task": "meeting",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "What time does the quarterly planning meeting start on 14 March 2027, and who is bringing the projector?",
+  "promptChars": 104,
+  "promptSha256": "0352fddb30c02c9d623d6fb04c2ad10a15a2ef01358d20d822f8861e6a441a7c",
+  "prompt": "What time does the quarterly planning meeting start on 14 March 2027, and who is bringing the projector?",
+  "usage": {
+    "input": 1336,
+    "output": 225,
+    "cacheRead": 1280,
+    "cacheWrite": 0,
+    "reasoning": 4,
+    "totalTokens": 2841,
+    "costTotal": 0.00033924
+  },
+  "iterations": 3,
+  "wallMs": 6310,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "time": true,
+    "person": true
+  },
+  "finalText": "It starts at **09:30 on 14 March 2027**, in room B204. **Mira Chen** is bringing the projector (and the spare HDMI cable).\n\nSource: \"Quarterly planning meeting logistics\" from Mira Chen, 7 Aug 2026. Agenda items should be added to the shared note before Friday noon.",
+  "toolCalls": [
+    {
+      "name": "search_mail",
+      "arguments": {
+        "query": "quarterly planning meeting 14 March 2027"
+      },
+      "result": "threadId=t-003 messageId=m-003-01 subject=\"Quarterly planning meeting logistics\" date=2026-08-07T08:45:00.000Z highlight=\"«quarterly» «planning» «meeting» starts at 09:30 on «14» «March» «2027»\"",
+      "isError": false,
+      "durationMs": 7
+    },
+    {
+      "name": "search_mail",
+      "arguments": {
+        "query": "projector"
+      },
+      "result": "threadId=t-006 messageId=m-006-01 subject=\"Projector quote\" date=2026-08-10T11:30:00.000Z highlight=\"«projector» and a replacement lamp. We have not ordered anything\"\nthreadId=t-003 messageId=m-003-01 subject=\"Quarterly planning meeting logistics\" date=2026-08-07T08:45:00.000Z highlight=\"«projector» and the spare HDMI cable. Please add any agenda\"",
+      "isError": false,
+      "durationMs": 9
+    },
+    {
+      "name": "read_message",
+      "arguments": {
+        "threadId": "t-003",
+        "messageId": "m-003-01"
+      },
+      "result": "{\"id\":\"m-003-01\",\"threadId\":\"t-003\",\"subject\":\"Quarterly planning meeting logistics\",\"from\":[{\"name\":\"Mira Chen\",\"address\":\"mira.chen@example.com\"}],\"to\":[{\"name\":\"Ada Moreau\",\"address\":\"ada@example.com\"},{\"name\":\"Priya Nair\",\"address\":\"priya.nair@example.com\"}],\"date\":\"2026-08-07T08:45:00.000Z\",\"bodyText\":\"The quarterly planning meeting starts at 09:30 on 14 March 2027 in room B204. Mira Chen will bring the projector and the spare HDMI cable. Please add any agenda items to the shared note before Friday noon.\"}",
+      "isError": false,
+      "durationMs": 3
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

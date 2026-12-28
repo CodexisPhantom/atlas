@@ -2,21 +2,36 @@ import type { Database } from "@atlas/db";
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import { mockAudit } from "evlog";
+import { z } from "zod";
 
 import { decide } from "../approvals/service";
+import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
 import { createMailAccount } from "../mail/accounts";
 import { assertOwnSession } from "../routers/chat";
 import { createTestDb } from "../test-db";
 import { createChatTools, type Tool } from "./tools";
 
 let db: Database;
+let registry: CapabilityRegistry;
 let tools: Record<string, Tool>;
 const userId = "u1";
 let calls = 0;
 
 beforeAll(async () => {
   db = await createTestDb(userId);
-  const list = createChatTools({ db, userId, sessionId: "s1" });
+  registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
+  registry.register({
+    name: "test_tasks",
+    proposalTypes: [
+      {
+        actionType: "create_task",
+        schema: z.object({ to: z.string() }),
+        preview: () => "Task",
+        async execute() {},
+      },
+    ],
+  });
+  const list = createChatTools({ db, userId, sessionId: "s1", registry });
   tools = Object.fromEntries(list.map((tool) => [tool.definition.name, tool]));
 });
 
@@ -39,6 +54,7 @@ describe("chat approval tools", () => {
   test("create, then read it back and list it", async () => {
     const created = await run("create_proposal", draft);
     expect(created).toMatchObject({ ...draft, status: "pending", actor: "chat" });
+    expect(created).not.toHaveProperty("preview");
     expect(await run("get_proposal", { id: created.id })).toMatchObject({ id: created.id });
     const { proposals } = await run("list_proposals", { status: "pending" });
     expect(proposals.map((p: { id: string }) => p.id)).toContain(created.id);
@@ -70,7 +86,7 @@ describe("chat approval tools", () => {
   });
 
   test("another user's proposal is not readable", async () => {
-    const other = createChatTools({ db, userId: "intruder", sessionId: "s2" });
+    const other = createChatTools({ db, userId: "intruder", sessionId: "s2", registry });
     const created = await run("create_proposal", draft);
     const get = other.find((tool) => tool.definition.name === "get_proposal")!;
     await expect(

@@ -1,0 +1,63 @@
+{
+  "runId": "hotel-targeted",
+  "arm": "targeted",
+  "task": "hotel",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "What is the reservation code for the Hotel Bellevue stay in Lisbon, and which dates does the reservation cover?",
+  "promptChars": 111,
+  "promptSha256": "8f70a008d7e4f12cab9a79e684811b637ae4f1b57616403298a501f3e6b45ed1",
+  "prompt": "What is the reservation code for the Hotel Bellevue stay in Lisbon, and which dates does the reservation cover?",
+  "usage": {
+    "input": 1278,
+    "output": 177,
+    "cacheRead": 1280,
+    "cacheWrite": 0,
+    "reasoning": 7,
+    "totalTokens": 2735,
+    "costTotal": 0.00030174
+  },
+  "iterations": 3,
+  "wallMs": 4054,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "code": true,
+    "dates": true
+  },
+  "finalText": "The reservation code is **BLV-4827**, and it covers **12–15 June 2027** (a double room with breakfast included).",
+  "toolCalls": [
+    {
+      "name": "search_mail",
+      "arguments": {
+        "query": "Hotel Bellevue Lisbon reservation"
+      },
+      "result": "threadId=t-001 messageId=m-001-01 subject=\"Hotel Bellevue Lisbon booking confirmation\" date=2026-08-03T10:05:00.000Z highlight=\"«reservation» at «Hotel» «Bellevue» «Lisbon» is confirmed under «reservation» code\"",
+      "isError": false,
+      "durationMs": 10
+    },
+    {
+      "name": "search_mail",
+      "arguments": {
+        "query": "Bellevue Lisbon"
+      },
+      "result": "threadId=t-001 messageId=m-001-01 subject=\"Hotel Bellevue Lisbon booking confirmation\" date=2026-08-03T10:05:00.000Z highlight=\"«Bellevue» «Lisbon» is confirmed under reservation code BLV-4827. The stay\"",
+      "isError": false,
+      "durationMs": 13
+    },
+    {
+      "name": "read_message",
+      "arguments": {
+        "threadId": "t-001",
+        "messageId": "m-001-01"
+      },
+      "result": "{\"id\":\"m-001-01\",\"threadId\":\"t-001\",\"subject\":\"Hotel Bellevue Lisbon booking confirmation\",\"from\":[{\"name\":\"Hotel Bellevue Lisbon\",\"address\":\"reservations@bellevue-lisbon.example\"}],\"to\":[{\"name\":\"Ada Moreau\",\"address\":\"ada@example.com\"}],\"date\":\"2026-08-03T10:05:00.000Z\",\"bodyText\":\"Dear Ada, your reservation at Hotel Bellevue Lisbon is confirmed under reservation code BLV-4827. The stay covers 12 to 15 June 2027 in a double room with breakfast included. Check-in starts at 15:00 and the hotel holds the room until 18:00 on the arrival day. Please reply if you need an airport transfer or a late checkout.\"}",
+      "isError": false,
+      "durationMs": 3
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

@@ -1,0 +1,33 @@
+{
+  "runId": "hotel-wide",
+  "arm": "wide",
+  "task": "hotel",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "What is the reservation code for the Hotel Bellevue stay in Lisbon, and which dates does the reservation cover?",
+  "promptChars": 124071,
+  "promptSha256": "c6397943d317350330cf65324e8d98bdae0aa0b723ff97bf7c3d870b22d2e089",
+  "usage": {
+    "input": 31047,
+    "output": 105,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 56,
+    "totalTokens": 31152,
+    "costTotal": 0.00472005
+  },
+  "iterations": 1,
+  "wallMs": 3204,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "code": true,
+    "dates": true
+  },
+  "finalText": "The Hotel Bellevue Lisbon reservation code is **BLV-4827**, and the stay covers **12 to 15 June 2027** (double room with breakfast included), per the booking confirmation in thread t-001.",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

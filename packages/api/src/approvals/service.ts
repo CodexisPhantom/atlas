@@ -5,12 +5,17 @@ import { atlasAudit, type AuditActor } from "@atlas/auth/audit";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { audit, auditDiff, auditRedactPreset, type AuditInput } from "evlog";
 
+import type { CapabilityRegistry } from "../capabilities/registry";
 import { InvalidTransitionError, transition } from "./state";
 
 export type Proposal = typeof proposals.$inferSelect;
 
 /** Runs an approved action. Throwing marks the proposal failed. */
-export type Executor = (payload: Record<string, unknown>, proposal: Proposal) => Promise<unknown>;
+export type Executor = {
+  (payload: Record<string, unknown>, proposal: Proposal): Promise<unknown>;
+  /** Projects the execution result to fields safe for PROPOSAL_EXECUTED. None audited without it. */
+  auditResult?(result: unknown): unknown;
+};
 
 /** In-process change bus. Every surface subscribed over SSE sees the same queue. */
 export const proposalBus = new EventPublisher<{ changed: Proposal }>();
@@ -81,8 +86,25 @@ export type NewProposal = {
   idempotencyKey: string;
 };
 
-/** Creates a pending proposal. Repeating the idempotency key returns the first one. */
-export async function createProposal(db: Database, input: NewProposal): Promise<Proposal> {
+export class UnknownProposalTypeError extends Error {
+  constructor(readonly actionType: string) {
+    super(`Unknown proposal type "${actionType}"`);
+  }
+}
+
+/**
+ * Creates a pending proposal. Repeating the idempotency key returns the first one.
+ * The payload is stored without schema validation so it can be drafted and then edited;
+ * previews parse it when they can and executors validate it before acting.
+ */
+export async function createProposal(
+  db: Database,
+  input: NewProposal,
+  registry: CapabilityRegistry,
+): Promise<Proposal> {
+  if (!registry.proposalType(input.actionType)) {
+    throw new UnknownProposalTypeError(input.actionType);
+  }
   const [created] = await db
     .insert(proposals)
     .values(input)
@@ -207,7 +229,9 @@ export async function executeProposal(
 ): Promise<Proposal> {
   const [current] = await db.select().from(proposals).where(eq(proposals.id, id));
   if (!current) throw new ProposalNotFoundError();
-  const executor = executors[current.actionType];
+  const executor = Object.hasOwn(executors, current.actionType)
+    ? executors[current.actionType]
+    : undefined;
   if (!executor) return current;
 
   const [claimed] = await db
@@ -234,7 +258,26 @@ export async function executeProposal(
     update = { status: transition(claimed.status, "fail"), error: (error as Error).message };
   }
   const [done] = await db.update(proposals).set(update).where(eq(proposals.id, id)).returning();
-  if (update.status === "executed") return changed(done!, "PROPOSAL_EXECUTED", "user");
+  if (update.status === "executed") {
+    const audited = executor.auditResult?.(done!.result);
+    const changes =
+      audited === undefined
+        ? undefined
+        : auditDiff(
+            {},
+            { result: audited },
+            {
+              redactPaths: [
+                ...(auditRedactPreset.paths ?? []),
+                "result.text",
+                "result.html",
+                "result.body",
+              ],
+              includeAfter: true,
+            },
+          );
+    return changed(done!, "PROPOSAL_EXECUTED", "user", changes);
+  }
   auditProposal("PROPOSAL_FAILED", done!, "user", {
     outcome: "failure",
     reason: done!.error ?? "",

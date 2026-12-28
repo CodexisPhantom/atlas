@@ -3,6 +3,8 @@ import { mailAccounts, type MailProvider } from "@atlas/db/schema/mail";
 import { decryptSecret, encryptSecret } from "@atlas/db/secret";
 import { and, eq, getColumns } from "drizzle-orm";
 
+import { backoffDelay, normalizeAppPassword } from "../connector-utils";
+
 import {
   isAuthError,
   mailErrorMessage,
@@ -14,7 +16,7 @@ import {
 
 const { passwordEncrypted: _, ...publicColumns } = getColumns(mailAccounts);
 
-/** An account as surfaces see it: no credential, not even ciphertext. */
+/** An account without its credential, not even the ciphertext. */
 export type MailAccount = Omit<typeof mailAccounts.$inferSelect, "passwordEncrypted">;
 
 export class MailAccountNotFoundError extends Error {
@@ -29,24 +31,9 @@ export class MailAccountDisabledError extends Error {
   }
 }
 
-const BACKOFF_BASE_MS = 60_000;
-const BACKOFF_MAX_MS = 60 * 60_000;
-
-/** 1, 2, 4, 8 ... minutes after consecutive failures, capped at one hour. */
-export function backoffDelay(failureCount: number): number {
-  return Math.min(BACKOFF_BASE_MS * 2 ** Math.max(failureCount - 1, 0), BACKOFF_MAX_MS);
-}
+export { backoffDelay, normalizeAppPassword };
 
 const aad = (id: string) => `mail_accounts:${id}:password`;
-
-/**
- * Google and Infomaniak display app passwords as four groups of four ("abcd efgh ijkl mnop").
- * The spaces are not part of the password, so a pasted grouped value loses them.
- */
-export function normalizeAppPassword(password: string): string {
-  const trimmed = password.trim();
-  return /^(\S{4} ){3}\S{4}$/.test(trimmed) ? trimmed.replaceAll(" ", "") : password;
-}
 
 export function listMailAccounts(db: Database, userId: string): Promise<MailAccount[]> {
   return db
@@ -100,6 +87,27 @@ async function update(
     .returning(publicColumns);
   if (!account) throw new MailAccountNotFoundError();
   return account;
+}
+
+async function updateIfPasswordMatches(
+  db: Database,
+  id: string,
+  userId: string,
+  passwordEncrypted: string,
+  values: Partial<typeof mailAccounts.$inferInsert>,
+): Promise<MailAccount | null> {
+  const [account] = await db
+    .update(mailAccounts)
+    .set(values)
+    .where(
+      and(
+        eq(mailAccounts.id, id),
+        eq(mailAccounts.userId, userId),
+        eq(mailAccounts.passwordEncrypted, passwordEncrypted),
+      ),
+    )
+    .returning(publicColumns);
+  return account ?? null;
 }
 
 /** Re-auth: replaces the app password and clears the failure state. */
@@ -173,7 +181,7 @@ export async function withMailAccount<T>(
   } catch (error) {
     const auth = isAuthError(error);
     const failureCount = row.failureCount + 1;
-    await update(db, id, userId, {
+    await updateIfPasswordMatches(db, id, userId, row.passwordEncrypted, {
       status: auth ? "auth_failed" : "error",
       lastError: mailErrorMessage(error),
       failureCount,
@@ -182,14 +190,20 @@ export async function withMailAccount<T>(
     throw error;
   }
 
-  const account = await update(db, id, userId, {
+  const account = await updateIfPasswordMatches(db, id, userId, row.passwordEncrypted, {
     status: "ok",
     lastError: null,
     failureCount: 0,
     nextRetryAt: null,
     lastSuccessAt: new Date(),
   });
-  return { account, result };
+  if (account) return { account, result };
+  const [current] = await db
+    .select(publicColumns)
+    .from(mailAccounts)
+    .where(and(eq(mailAccounts.id, id), eq(mailAccounts.userId, userId)));
+  if (!current) throw new MailAccountNotFoundError();
+  return { account: current, result };
 }
 
 /**

@@ -6,6 +6,7 @@ import { PRIVACY_RULES, pseudonymize, restore, UNTRUSTED_RULES } from "@atlas/pr
 import { asc, eq } from "drizzle-orm";
 
 import { createProposal, type Proposal } from "../approvals/service";
+import { createCapabilityRegistry } from "../capabilities";
 import { getThread } from "./inbox";
 import type { MailPrivacyConfig } from "./privacy-config";
 import {
@@ -98,7 +99,14 @@ export async function draftReply(
     }
   }
 
-  let text = (await ask(metered(ai, db, userId, "draft"), systemFor({ tone, length, privacy }), prompt, `mail:${threadId}`)).trim();
+  let text = (
+    await ask(
+      metered(ai, db, userId, "draft"),
+      systemFor({ tone, length, privacy }),
+      prompt,
+      `mail:${threadId}`,
+    )
+  ).trim();
   if (vault) {
     const restored = restore(text, vault);
     if (!restored.ok) throw new Error("The model used a placeholder it was never given");
@@ -117,22 +125,29 @@ export async function draftReply(
   if (to.length === 0) throw new Error("The last message has no address to reply to");
   const subject = replySubject(thread.subject ?? last.subject ?? "");
 
-  return createProposal(db, {
-    userId,
-    actor: "user",
-    actionType: "send_email",
-    summary: `Reply to ${own ? to[0] : (sender?.name ?? sender?.address)}: ${subject}`.slice(0, 500),
-    idempotencyKey: `send_email:${threadId}:${crypto.randomUUID()}`,
-    payload: {
-      accountId: detail.accountId,
-      threadId,
-      from: detail.accountEmail,
-      to,
-      cc: [],
-      subject,
-      text,
-      ...(last.messageId ? { inReplyTo: last.messageId } : {}),
-      references: [last.inReplyTo, last.messageId].flatMap((id) => id ?? []),
+  return createProposal(
+    db,
+    {
+      userId,
+      actor: "user",
+      actionType: "send_email",
+      summary: `Reply to ${own ? to[0] : (sender?.name ?? sender?.address)}: ${subject}`.slice(
+        0,
+        500,
+      ),
+      idempotencyKey: `send_email:${threadId}:${crypto.randomUUID()}`,
+      payload: {
+        accountId: detail.accountId,
+        threadId,
+        from: detail.accountEmail,
+        to,
+        cc: [],
+        subject,
+        text,
+        ...(last.messageId ? { inReplyTo: last.messageId } : {}),
+        references: [last.inReplyTo, last.messageId].flatMap((id) => id ?? []),
+      },
     },
-  });
+    createCapabilityRegistry({ db, encryptionKey: key }),
+  );
 }

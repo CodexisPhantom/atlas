@@ -128,7 +128,7 @@ describe("triage", () => {
     expect(await run(fake(good))).toEqual({ triaged: 0, failed: 0 });
     await db
       .update(mailThreads)
-      .set({ lastMessageAt: new Date() })
+      .set({ lastMessageAt: new Date(Date.now() + 60_000) })
       .where(eq(mailThreads.id, ready));
     expect(await run(fake(good))).toEqual({ triaged: 1, failed: 0 });
   });

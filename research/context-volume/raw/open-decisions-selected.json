@@ -1,0 +1,42 @@
+{
+  "runId": "open-decisions-selected",
+  "arm": "selected",
+  "task": "open-decisions",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "List the three open decisions from the thread and the owner of each.",
+  "messageCount": 4,
+  "selectedMessageIds": [
+    "th-024",
+    "th-027",
+    "th-036",
+    "th-052"
+  ],
+  "promptChars": 1088,
+  "promptSha256": "65889005c4e55c106d9a00749304ee14673e373712b99949733580fef66ac085",
+  "prompt": "Question: List the three open decisions from the thread and the owner of each.\n\nThread:\n\n--- Message th-024 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-05T09:31:00.000Z\nSubject: Re: Offsite planning 2027\n\nOpen decisions after today's call: the menu tasting owner is Sofia Almeida, and the shuttle bus owner is Luca Ferrari.\n\n--- Message th-027 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-07T09:22:00.000Z\nSubject: Re: Offsite planning 2027\n\nOne open decision remains: the budget cap owner is Priya Nair. We still need to decide whether the cap includes travel or only the venue.\n\n--- Message th-036 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-13T09:55:00.000Z\nSubject: Re: Offsite planning 2027\n\nLet us review the open decisions again next Tuesday and close anything that does not need more discussion.\n\n--- Message th-052 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-24T09:27:00.000Z\nSubject: Re: Offsite planning 2027\n\nThanks everyone. I will post a short summary of the confirmed items and the remaining open decisions tomorrow.",
+  "usage": {
+    "input": 464,
+    "output": 285,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 198,
+    "totalTokens": 749,
+    "costTotal": 0.0002406
+  },
+  "iterations": 1,
+  "wallMs": 3110,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "menu": true,
+    "shuttle": true,
+    "budget": true
+  },
+  "finalText": "The thread names three decisions with owners:\n\n- **Menu tasting** — owner: **Sofia Almeida** (th-024)\n- **Shuttle bus** — owner: **Luca Ferrari** (th-024)\n- **Budget cap** — owner: **Priya Nair** (th-027)\n\nNote: th-027 also says “One open decision remains,” referring only to the budget cap.",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

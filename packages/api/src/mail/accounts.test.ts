@@ -138,6 +138,38 @@ describe("mail accounts", () => {
     expect(account.status).toBe("error");
     expect(account.lastError).toContain("authentication failed");
   });
+
+  test("a stale failed session does not clobber a password changed meanwhile", async () => {
+    const account = await add();
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const opening = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const open = async () => {
+      started();
+      await gate;
+      throw Object.assign(new Error("Invalid credentials"), { authenticationFailed: true });
+    };
+    const failed = checkMailAccount(db, key, account.id, userId, open);
+    await opening;
+    const reauthed = await setMailPassword(db, key, account.id, userId, "new-password");
+    expect(reauthed).toMatchObject({ status: "pending", failureCount: 0, lastError: null });
+    release();
+    const result = await failed;
+    expect(result.account).toMatchObject({
+      status: "pending",
+      lastError: null,
+      failureCount: 0,
+      nextRetryAt: null,
+    });
+    const { open: nextOpen, opened } = fakeOpen();
+    await checkMailAccount(db, key, account.id, userId, nextOpen);
+    expect(opened[0]!.auth.pass).toBe("new-password");
+  });
 });
 
 test("backoff doubles from one minute and caps at one hour", () => {

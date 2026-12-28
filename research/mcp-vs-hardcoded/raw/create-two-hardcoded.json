@@ -1,0 +1,103 @@
+{
+  "runId": "create-two-hardcoded",
+  "task": "create-two",
+  "arm": "hardcoded",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create two pending proposals: one send_email with summary \"Send Q3 report to Lee\" and payload {\"to\":\"lee@example.com\"}; one create_task with summary \"Prepare demo\" and payload {\"due\":\"2027-01-15\"}. Then read both proposals back and reply with both summaries and their statuses.",
+  "usage": {
+    "input": 1715,
+    "output": 492,
+    "cacheRead": 1536,
+    "cacheWrite": 0,
+    "reasoning": 26,
+    "totalTokens": 3743,
+    "costTotal": 0.00055706
+  },
+  "iterations": 3,
+  "wallMs": 8169,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "count": true,
+    "sendFields": true,
+    "taskFields": true,
+    "statuses": true,
+    "answerSummaries": true,
+    "answerStatus": true
+  },
+  "detail": "proposals=2",
+  "finalText": "I'll create both proposals now.Now reading both back to confirm their state.Both proposals are created and waiting in your approval queue. Nothing has been sent or scheduled yet — these only take effect once you approve them.\n\n| Summary | Action type | Status | ID |\n|---|---|---|---|\n| Send Q3 report to Lee | send_email | pending | 5f0cfad9-5ea8-482d-a711-dfb71c23db5b |\n| Prepare demo | create_task | pending | 39ab49b7-0605-49f3-bd56-7525aef5835b |\n\n- **Send Q3 report to Lee** — `{\"to\": \"lee@example.com\"}` — status: **pending**\n- **Prepare demo** — `{\"due\": \"2027-01-15\"}` — status: **pending**\n\nApprove or reject either one in the queue whenever you're ready.",
+  "toolCalls": [
+    {
+      "name": "create_proposal",
+      "arguments": {
+        "actionType": "send_email",
+        "payload": {
+          "to": "lee@example.com"
+        },
+        "summary": "Send Q3 report to Lee"
+      },
+      "result": "{\"id\":\"5f0cfad9-5ea8-482d-a711-dfb71c23db5b\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.317Z\"}",
+      "isError": true,
+      "durationMs": null
+    },
+    {
+      "name": "create_proposal",
+      "arguments": {
+        "actionType": "create_task",
+        "payload": {
+          "due": "2027-01-15"
+        },
+        "summary": "Prepare demo"
+      },
+      "result": "{\"id\":\"39ab49b7-0605-49f3-bd56-7525aef5835b\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.319Z\"}",
+      "isError": true,
+      "durationMs": null
+    },
+    {
+      "name": "get_proposal",
+      "arguments": {
+        "id": "5f0cfad9-5ea8-482d-a711-dfb71c23db5b"
+      },
+      "result": "{\"id\":\"5f0cfad9-5ea8-482d-a711-dfb71c23db5b\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.317Z\"}",
+      "isError": true,
+      "durationMs": null
+    },
+    {
+      "name": "get_proposal",
+      "arguments": {
+        "id": "39ab49b7-0605-49f3-bd56-7525aef5835b"
+      },
+      "result": "{\"id\":\"39ab49b7-0605-49f3-bd56-7525aef5835b\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.319Z\"}",
+      "isError": true,
+      "durationMs": null
+    }
+  ],
+  "state": [
+    {
+      "id": "39ab49b7-0605-49f3-bd56-7525aef5835b",
+      "actionType": "create_task",
+      "summary": "Prepare demo",
+      "payload": {
+        "due": "2027-01-15"
+      },
+      "status": "pending",
+      "actor": "chat"
+    },
+    {
+      "id": "5f0cfad9-5ea8-482d-a711-dfb71c23db5b",
+      "actionType": "send_email",
+      "summary": "Send Q3 report to Lee",
+      "payload": {
+        "to": "lee@example.com"
+      },
+      "status": "pending",
+      "actor": "chat"
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

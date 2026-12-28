@@ -1,0 +1,51 @@
+{
+  "runId": "frequent-delay-inline",
+  "scenario": "frequent",
+  "variant": "delay",
+  "arm": "inline",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create `src/parseDelay.ts` exporting `parseDelay(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `m` = 60000, `s` = 1000, `ms` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+  "usage": {
+    "input": 1244,
+    "output": 1218,
+    "cacheRead": 2304,
+    "cacheWrite": 0,
+    "reasoning": 857,
+    "totalTokens": 4766,
+    "costTotal": 0.00092431
+  },
+  "iterations": 2,
+  "wallMs": 11686,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "fileExists": true,
+    "behavior": true,
+    "errorContract": true,
+    "namedExport": true,
+    "jsdocExample": true,
+    "styleRules": true
+  },
+  "detail": "",
+  "finalText": "Created `src/parseDelay.ts` with `parseDelay(input: string): number`, following the project’s TypeScript module rules.",
+  "toolNames": [
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "write",
+      "arguments": {
+        "path": "src/parseDelay.ts",
+        "content": "/**\n * Parses a whitespace-separated duration string into total milliseconds.\n * @example parseDelay(\"1m 30s 500ms\") // 90500\n */\nexport function parseDelay(input: string): number {\n  if (typeof input !== \"string\" || input.trim() === \"\") {\n    throw new RangeError(\"Invalid delay: input must be a non-empty string.\");\n  }\n\n  const units: Record<string, number> = { m: 60000, s: 1000, ms: 1 };\n  let total = 0;\n\n  for (const token of input.trim().split(/\\s+/)) {\n    const match = /^(\\d+)(ms|m|s)$/.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid delay: malformed or unknown unit in \"${token}\".`);\n    }\n\n    const value = Number(match[1]);\n    if (!Number.isSafeInteger(value) || value <= 0) {\n      throw new RangeError(`Invalid delay: \"${token}\" must be a positive integer.`);\n    }\n\n    total += value * units[match[2]];\n    if (!Number.isSafeInteger(total)) {\n      throw new RangeError(\"Invalid delay: total duration is too large.\");\n    }\n  }\n\n  return total;\n}\n"
+      },
+      "result": "Successfully wrote to src/parseDelay.ts",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

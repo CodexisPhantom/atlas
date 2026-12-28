@@ -1,0 +1,63 @@
+{
+  "runId": "invoice-targeted",
+  "arm": "targeted",
+  "task": "invoice",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "Which Nordwind Energie invoice is unpaid, and what amount is due?",
+  "promptChars": 65,
+  "promptSha256": "461608b52490d621fe20238d4e8a5e1e988f6f6a6fa10bba6f322bb93d04047c",
+  "prompt": "Which Nordwind Energie invoice is unpaid, and what amount is due?",
+  "usage": {
+    "input": 1175,
+    "output": 249,
+    "cacheRead": 1280,
+    "cacheWrite": 0,
+    "reasoning": 27,
+    "totalTokens": 2704,
+    "costTotal": 0.00032949
+  },
+  "iterations": 3,
+  "wallMs": 7283,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "invoice": true,
+    "amount": true
+  },
+  "finalText": "**Invoice NW-2027-0312** is unpaid, with a balance of **419.60 EUR** due by **30 April 2027**.\n\nPer Nordwind Energie's reminder of 5 August 2026 (billing@nordwind-energie.example), the message also notes you can ignore it if you've already initiated the bank transfer.",
+  "toolCalls": [
+    {
+      "name": "search_mail",
+      "arguments": {
+        "query": "Nordwind Energie invoice"
+      },
+      "result": "threadId=t-002 messageId=m-002-01 subject=\"Nordwind Energie invoice reminder\" date=2026-08-05T14:20:00.000Z highlight=\"Hello Ada, our records show that «invoice» NW-2027-0312\"",
+      "isError": false,
+      "durationMs": 7
+    },
+    {
+      "name": "search_mail",
+      "arguments": {
+        "query": "Nordwind Energie unpaid"
+      },
+      "result": "threadId=t-002 messageId=m-002-01 subject=\"Nordwind Energie invoice reminder\" date=2026-08-05T14:20:00.000Z highlight=\"Hello Ada, our records show that invoice NW-2027-0312\"",
+      "isError": false,
+      "durationMs": 7
+    },
+    {
+      "name": "read_message",
+      "arguments": {
+        "threadId": "t-002",
+        "messageId": "m-002-01"
+      },
+      "result": "{\"id\":\"m-002-01\",\"threadId\":\"t-002\",\"subject\":\"Nordwind Energie invoice reminder\",\"from\":[{\"name\":\"Nordwind Energie\",\"address\":\"billing@nordwind-energie.example\"}],\"to\":[{\"name\":\"Ada Moreau\",\"address\":\"ada@example.com\"}],\"date\":\"2026-08-05T14:20:00.000Z\",\"bodyText\":\"Hello Ada, our records show that invoice NW-2027-0312 remains unpaid. The unpaid balance is 419.60 EUR and the payment deadline is 30 April 2027. If you already initiated the bank transfer, you can ignore this reminder. For questions about the meter reading, reply to this message.\"}",
+      "isError": false,
+      "durationMs": 3
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

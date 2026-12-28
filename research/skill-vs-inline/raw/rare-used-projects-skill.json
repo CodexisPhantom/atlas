@@ -1,0 +1,87 @@
+{
+  "runId": "rare-used-projects-skill",
+  "scenario": "rare-used",
+  "variant": "projects",
+  "arm": "skill",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+  "usage": {
+    "input": 2939,
+    "output": 1378,
+    "cacheRead": 2816,
+    "cacheWrite": 0,
+    "reasoning": 433,
+    "totalTokens": 7133,
+    "costTotal": 0.0012761
+  },
+  "iterations": 3,
+  "wallMs": 14815,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "scriptExists": true,
+    "outputExists": true,
+    "outputMatches": true,
+    "stdoutMatch": true,
+    "inputUnchanged": true,
+    "format": true,
+    "noExternalImport": true
+  },
+  "detail": "exit=0 stdout=\"migrated 3\"",
+  "finalText": "Done. Created `migrate.ts` implementing the v1→v2 rules (using only Node built-ins) and wrote the migrated result to `data/v2.json`:\n\n- IDs zero-padded to 4 digits with `v2-` prefix (`3` → `v2-0003`, `128` → `v2-0128`)\n- `full_name` split on the last space, with single-word names putting the whole name in `firstName` and `\"\"` in `lastName`\n- `createdAt` appended with `T00:00:00Z`\n- `tags` deduplicated and sorted alphabetically\n- Input order preserved, `data/v1.json` untouched\n\nThe script reads `data/v1.json`, writes 2-space indented JSON with a trailing newline, prints `migrated 3`, and exits 0 when run with `bun migrate.ts` or `npx tsx migrate.ts` / Node with a TS loader.",
+  "toolNames": [
+    "read",
+    "read",
+    "write",
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "read",
+      "arguments": {
+        "limit": null,
+        "offset": null,
+        "path": "<REPO>\\research\\skill-vs-inline\\skills\\data-migration\\SKILL.md"
+      },
+      "result": "---\nname: data-migration\ndescription: Use when migrating legacy JSON data from schema v1 to v2 in this project.\n---\n\n# Legacy JSON migration rules\n\nWhen asked to migrate v1 JSON data to v2:\n\n- Input records have `id` (number), `full_name` (string, `First Last`), `created` (YYYY-MM-DD), and `tags` (array of strings, duplicates allowed).\n- Output records have:\n  - `id`: string `v2-` followed by the zero-padded 4-digit input id. For example `7` becomes `v2-0007`.\n  - `firstName` and `lastName`: split `full_name` on the last space. With no space, `firstName` is the whole name and `lastName` is `\"\"`.\n  - `createdAt`: the input date followed by `T00:00:00Z`.\n  - `tags`: duplicates removed and sorted alphabetically.\n- Keep the input order in the output array.\n- Write the script as `migrate.ts` in the working directory.\n- The script reads `data/v1.json`, writes `data/v2.json` as 2-space indented JSON with a trailing newline, prints `migrated <n>` to stdout, and exits 0. It must not change `data/v1.json`.\n- Use only Bun or Node built-ins. Do not import external packages.\n",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "read",
+      "arguments": {
+        "limit": null,
+        "offset": null,
+        "path": "data/v1.json"
+      },
+      "result": "[\n  {\n    \"id\": 3,\n    \"full_name\": \"Atlas Mail\",\n    \"created\": \"2026-03-01\",\n    \"tags\": [\n      \"imap\",\n      \"mirror\",\n      \"imap\"\n    ]\n  },\n  {\n    \"id\": 128,\n    \"full_name\": \"Atlas Calendar\",\n    \"created\": \"2026-04-12\",\n    \"tags\": [\n      \"caldav\"\n    ]\n  },\n  {\n    \"id\": 9,\n    \"full_name\": \"Notes\",\n    \"created\": \"2026-05-20\",\n    \"tags\": []\n  }\n]\n",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ntype V1Record = {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n};\n\ntype V2Record = {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n};\n\nconst input: V1Record[] = JSON.parse(readFileSync(\"data/v1.json\", \"utf8\"));\n\nconst output: V2Record[] = input.map((record) => {\n  const lastSpace = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    lastSpace === -1 ? record.full_name : record.full_name.slice(0, lastSpace);\n  const lastName =\n    lastSpace === -1 ? \"\" : record.full_name.slice(lastSpace + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(\"data/v2.json\", JSON.stringify(output, null, 2) + \"\\n\");\nconsole.log(`migrated ${output.length}`);\n",
+        "path": "migrate.ts"
+      },
+      "result": "Successfully wrote to migrate.ts",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "content": "[\n  {\n    \"id\": \"v2-0003\",\n    \"firstName\": \"Atlas\",\n    \"lastName\": \"Mail\",\n    \"createdAt\": \"2026-03-01T00:00:00Z\",\n    \"tags\": [\n      \"imap\",\n      \"mirror\"\n    ]\n  },\n  {\n    \"id\": \"v2-0128\",\n    \"firstName\": \"Atlas\",\n    \"lastName\": \"Calendar\",\n    \"createdAt\": \"2026-04-12T00:00:00Z\",\n    \"tags\": [\n      \"caldav\"\n    ]\n  },\n  {\n    \"id\": \"v2-0009\",\n    \"firstName\": \"Notes\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-05-20T00:00:00Z\",\n    \"tags\": []\n  }\n]\n",
+        "path": "data/v2.json"
+      },
+      "result": "Successfully wrote to data/v2.json",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

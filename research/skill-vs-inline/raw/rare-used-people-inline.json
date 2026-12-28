@@ -1,0 +1,87 @@
+{
+  "runId": "rare-used-people-inline",
+  "scenario": "rare-used",
+  "variant": "people",
+  "arm": "inline",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+  "usage": {
+    "input": 3129,
+    "output": 998,
+    "cacheRead": 5888,
+    "cacheWrite": 0,
+    "reasoning": 232,
+    "totalTokens": 10015,
+    "costTotal": 0.00108581
+  },
+  "iterations": 5,
+  "wallMs": 9626,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "scriptExists": true,
+    "outputExists": true,
+    "outputMatches": true,
+    "stdoutMatch": true,
+    "inputUnchanged": true,
+    "format": true,
+    "noExternalImport": true
+  },
+  "detail": "exit=0 stdout=\"migrated 2\"",
+  "finalText": "Created `migrate.ts` and migrated `data/v1.json` to `data/v2.json`.\n\n- IDs: `v2-0007`, `v2-0042`\n- Names split on the last space (no-space case yields empty `lastName`)\n- Dates suffixed with `T00:00:00Z`\n- Tags deduplicated and alphabetically sorted\n- Input order preserved; `data/v1.json` untouched\n- Output written as 2-space indented JSON with trailing newline",
+  "toolNames": [
+    "read",
+    "write",
+    "read",
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "read",
+      "arguments": {
+        "path": "data/v1.json",
+        "offset": null,
+        "limit": null
+      },
+      "result": "[\n  {\n    \"id\": 7,\n    \"full_name\": \"Ada Lovelace\",\n    \"created\": \"2026-01-05\",\n    \"tags\": [\n      \"math\",\n      \"code\",\n      \"math\"\n    ]\n  },\n  {\n    \"id\": 42,\n    \"full_name\": \"Grace\",\n    \"created\": \"2026-02-10\",\n    \"tags\": [\n      \"navy\",\n      \"compiler\"\n    ]\n  }\n]\n",
+      "isError": false,
+      "durationMs": 2
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "migrate.ts",
+        "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ntype V1Record = {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n};\n\ntype V2Record = {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n};\n\nconst input: V1Record[] = JSON.parse(readFileSync(\"data/v1.json\", \"utf8\"));\n\nconst output: V2Record[] = input.map((record) => {\n  const spaceIndex = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    spaceIndex === -1 ? record.full_name : record.full_name.slice(0, spaceIndex);\n  const lastName =\n    spaceIndex === -1 ? \"\" : record.full_name.slice(spaceIndex + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: Array.from(new Set(record.tags)).sort(),\n  };\n});\n\nwriteFileSync(\"data/v2.json\", JSON.stringify(output, null, 2) + \"\\n\");\n\nconsole.log(`migrated ${output.length}`);\n"
+      },
+      "result": "Successfully wrote to migrate.ts",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "read",
+      "arguments": {
+        "path": "data/v1.json",
+        "offset": 1,
+        "limit": 1
+      },
+      "result": "[\n\n[21 more lines in file. Use offset=2 to continue.]",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "data/v2.json",
+        "content": "[\n  {\n    \"id\": \"v2-0007\",\n    \"firstName\": \"Ada\",\n    \"lastName\": \"Lovelace\",\n    \"createdAt\": \"2026-01-05T00:00:00Z\",\n    \"tags\": [\n      \"code\",\n      \"math\"\n    ]\n  },\n  {\n    \"id\": \"v2-0042\",\n    \"firstName\": \"Grace\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-02-10T00:00:00Z\",\n    \"tags\": [\n      \"compiler\",\n      \"navy\"\n    ]\n  }\n]\n"
+      },
+      "result": "Successfully wrote to data/v2.json",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

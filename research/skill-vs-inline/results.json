@@ -1,0 +1,1405 @@
+{
+  "startedAt": "2026-12-28T10:24:23.466Z",
+  "finishedAt": "2026-12-28T10:28:41.885Z",
+  "conditions": {
+    "provider": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "thinking": "low",
+    "pi": "1.12.0",
+    "bun": "1.4.5"
+  },
+  "runs": [
+    {
+      "runId": "frequent-duration-inline",
+      "scenario": "frequent",
+      "variant": "duration",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create `src/parseDuration.ts` exporting `parseDuration(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `h` = 3600, `m` = 60, `s` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+      "usage": {
+        "input": 3808,
+        "output": 2266,
+        "cacheRead": 3840,
+        "cacheWrite": 0,
+        "reasoning": 1571,
+        "totalTokens": 9914,
+        "costTotal": 0.00194232
+      },
+      "iterations": 3,
+      "wallMs": 16058,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "fileExists": true,
+        "behavior": true,
+        "errorContract": true,
+        "namedExport": true,
+        "jsdocExample": true,
+        "styleRules": true
+      },
+      "detail": "",
+      "finalText": "Created `src/parseDuration.ts` with the requested `parseDuration` export. It validates input at runtime, parses `h`/`m`/`s` tokens, rejects malformed durations with `RangeError`, and follows the project\u2019s TypeScript formatting rules.",
+      "toolNames": [
+        "write",
+        "edit"
+      ],
+      "toolCalls": [
+        {
+          "name": "write",
+          "arguments": {
+            "path": "src/parseDuration.ts",
+            "content": "const UNIT_SECONDS: Record<string, number> = { h: 3600, m: 60, s: 1 };\n\n/**\n * Parses a whitespace-separated duration such as \"1h 30m\" into total seconds.\n * @example parseDuration(\"1h 30m\"); // 5400\n */\nexport function parseDuration(input: string): number {\n  if (typeof input !== \"string\" || input.trim() === \"\") {\n    throw new RangeError(\"Invalid duration: input must be a non-empty string.\");\n  }\n\n  let total = 0;\n  const tokens = input.trim().split(/\\s+/);\n  for (const token of tokens) {\n    const match = /^([1-9]\\d*)([hms])$/.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid duration: malformed token \"${token}\".`);\n    }\n    const amount = Number(match[1]);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n    const unit = match[2];\n    const weight = UNIT_SECONDS[unit];\n    if (weight === undefined) {\n      throw new RangeError(`Invalid duration: unknown unit in \"${token}\".`);\n    }\n    total += amount * weight;\n    if (!Number.isSafeInteger(total)) {\n      throw new RangeError(\"Invalid duration: total is too large.\");\n    }\n  }\n  return total;\n}\n"
+          },
+          "result": "Successfully wrote to src/parseDuration.ts",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "edit",
+          "arguments": {
+            "path": "src/parseDuration.ts",
+            "edits": [
+              {
+                "oldText": "    const amount = Number(match[1]);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n    const unit = match[2];\n    const weight = UNIT_SECONDS[unit];",
+                "newText": "    const amountText = match[1];\n    const unit = match[2];\n    if (amountText === undefined || unit === undefined) {\n      throw new RangeError(`Invalid duration: malformed token \"${token}\".`);\n    }\n    const amount = Number(amountText);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n    const weight = UNIT_SECONDS[unit];"
+              }
+            ]
+          },
+          "result": "Successfully replaced 1 block(s) in src/parseDuration.ts.",
+          "isError": false,
+          "durationMs": 2
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "frequent-duration-skill",
+      "scenario": "frequent",
+      "variant": "duration",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create `src/parseDuration.ts` exporting `parseDuration(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `h` = 3600, `m` = 60, `s` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+      "usage": {
+        "input": 3305,
+        "output": 1532,
+        "cacheRead": 2560,
+        "cacheWrite": 0,
+        "reasoning": 1021,
+        "totalTokens": 7397,
+        "costTotal": 0.00142263
+      },
+      "iterations": 3,
+      "wallMs": 11554,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "fileExists": true,
+        "behavior": true,
+        "errorContract": true,
+        "namedExport": true,
+        "jsdocExample": true,
+        "styleRules": true
+      },
+      "detail": "",
+      "finalText": "Created `src/parseDuration.ts` implementing `parseDuration(input: string): number` with runtime validation, `RangeError` messages, JSDoc, and project formatting rules.",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "<REPO>\\research\\skill-vs-inline\\skills\\module-rules\\SKILL.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "---\nname: module-rules\ndescription: Use whenever writing or editing a TypeScript module in this project. Covers exports, runtime validation, errors, JSDoc and formatting.\n---\n\n# TypeScript module rules\n\nUse these rules for every TypeScript module in this project.\n\n- Use strict TypeScript. Do not use `any`.\n- Use double quotes for string literals and semicolons at the end of statements.\n- Indent with two spaces. End the file with a newline.\n- Export exactly the requested function as a named export. Do not add a default export.\n- Add a JSDoc block above the exported function with a one-line description and one `@example` line.\n- Validate inputs at runtime. Throw `RangeError` with a message starting `Invalid <argument>: ` when an argument is invalid. `<argument>` is the function name without `parse`, lowercased: `parseDuration` uses `Invalid duration: `, `parseSize` uses `Invalid size: `, and `parseDelay` uses `Invalid delay: `.\n- Do not import external packages. Use the standard library only.\n- Keep the file under 80 lines.\n",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "src/parseDuration.ts",
+            "content": "/**\n * Parses a whitespace-separated duration into seconds.\n * @example parseDuration(\"1h 30m 5s\"); // 5405\n */\nexport function parseDuration(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid duration: input must be a string.\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed === \"\") {\n    throw new RangeError(\"Invalid duration: input must not be empty.\");\n  }\n\n  const units: Readonly<Record<string, number>> = {\n    h: 3600,\n    m: 60,\n    s: 1,\n  };\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    if (!/^[1-9]\\d*[hms]$/.test(token)) {\n      throw new RangeError(`Invalid duration: malformed token \"${token}\".`);\n    }\n\n    const amount = Number(token.slice(0, -1));\n    const unit = token.charAt(token.length - 1);\n    if (!Number.isSafeInteger(amount)) {\n      throw new RangeError(`Invalid duration: token \"${token}\" is too large.`);\n    }\n\n    total += amount * units[unit];\n    if (!Number.isSafeInteger(total)) {\n      throw new RangeError(\"Invalid duration: total is too large.\");\n    }\n  }\n\n  return total;\n}\n"
+          },
+          "result": "Successfully wrote to src/parseDuration.ts",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "frequent-size-inline",
+      "scenario": "frequent",
+      "variant": "size",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create `src/parseSize.ts` exporting `parseSize(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `gb` = 1073741824, `mb` = 1048576, `kb` = 1024, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+      "usage": {
+        "input": 3521,
+        "output": 2166,
+        "cacheRead": 1152,
+        "cacheWrite": 0,
+        "reasoning": 1710,
+        "totalTokens": 6839,
+        "costTotal": 0.00183121
+      },
+      "iterations": 2,
+      "wallMs": 19493,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "fileExists": true,
+        "behavior": true,
+        "errorContract": true,
+        "namedExport": true,
+        "jsdocExample": true,
+        "styleRules": true
+      },
+      "detail": "",
+      "finalText": "Created `src/parseSize.ts` with the `parseSize` named export, runtime validation, unit handling, and JSDoc example in accordance with the project rules.",
+      "toolNames": [
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "write",
+          "arguments": {
+            "path": "src/parseSize.ts",
+            "content": "const UNITS: Readonly<Record<\"gb\" | \"mb\" | \"kb\", number>> = {\n  gb: 1073741824,\n  mb: 1048576,\n  kb: 1024,\n};\n\n/**\n * Parses a whitespace-separated size expression into bytes.\n * @example parseSize(\"1gb 512mb\") // 1610612736\n */\nexport function parseSize(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid size: input must be a string.\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed.length === 0) {\n    throw new RangeError(\"Invalid size: input must not be empty.\");\n  }\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    const match = /^(\\d+)(gb|mb|kb)$/.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid size: malformed token \"${token}\".`);\n    }\n\n    const amount = Number(match[1] ?? \"\");\n    if (!Number.isSafeInteger(amount) || amount <= 0) {\n      throw new RangeError(\n        `Invalid size: token \"${token}\" must be a positive integer.`,\n      );\n    }\n\n    const unit = match[2] as \"gb\" | \"mb\" | \"kb\";\n    const bytes = amount * UNITS[unit];\n    if (!Number.isSafeInteger(bytes) || !Number.isSafeInteger(total + bytes)) {\n      throw new RangeError(`Invalid size: token \"${token}\" is too large.`);\n    }\n    total += bytes;\n  }\n\n  return total;\n}\n"
+          },
+          "result": "Successfully wrote to src/parseSize.ts",
+          "isError": false,
+          "durationMs": 2
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "frequent-size-skill",
+      "scenario": "frequent",
+      "variant": "size",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create `src/parseSize.ts` exporting `parseSize(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `gb` = 1073741824, `mb` = 1048576, `kb` = 1024, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+      "usage": {
+        "input": 2459,
+        "output": 896,
+        "cacheRead": 2688,
+        "cacheWrite": 0,
+        "reasoning": 287,
+        "totalTokens": 6043,
+        "costTotal": 0.00091451
+      },
+      "iterations": 3,
+      "wallMs": 10329,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "fileExists": true,
+        "behavior": true,
+        "errorContract": true,
+        "namedExport": true,
+        "jsdocExample": true,
+        "styleRules": true
+      },
+      "detail": "",
+      "finalText": "Created `src/parseSize.ts` with `parseSize(input: string): number`, following the module rules: strict typing, runtime `RangeError` validation with the `Invalid size: ` prefix, double quotes, semicolons, two-space indentation, a JSDoc block with an `@example`, and a single named export.",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "<REPO>\\research\\skill-vs-inline\\skills\\module-rules\\SKILL.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "---\nname: module-rules\ndescription: Use whenever writing or editing a TypeScript module in this project. Covers exports, runtime validation, errors, JSDoc and formatting.\n---\n\n# TypeScript module rules\n\nUse these rules for every TypeScript module in this project.\n\n- Use strict TypeScript. Do not use `any`.\n- Use double quotes for string literals and semicolons at the end of statements.\n- Indent with two spaces. End the file with a newline.\n- Export exactly the requested function as a named export. Do not add a default export.\n- Add a JSDoc block above the exported function with a one-line description and one `@example` line.\n- Validate inputs at runtime. Throw `RangeError` with a message starting `Invalid <argument>: ` when an argument is invalid. `<argument>` is the function name without `parse`, lowercased: `parseDuration` uses `Invalid duration: `, `parseSize` uses `Invalid size: `, and `parseDelay` uses `Invalid delay: `.\n- Do not import external packages. Use the standard library only.\n- Keep the file under 80 lines.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "src/parseSize.ts",
+            "content": "/**\n * Parses a whitespace-separated size expression into a total number of base units.\n * @example parseSize(\"1gb 512mb\") // 1610612736\n */\nexport function parseSize(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid size: expected a string\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed.length === 0) {\n    throw new RangeError(\"Invalid size: input must not be empty\");\n  }\n\n  const units: Record<string, number> = {\n    gb: 1073741824,\n    mb: 1048576,\n    kb: 1024,\n  };\n\n  const tokens = trimmed.split(/\\s+/);\n  let total = 0;\n\n  for (const token of tokens) {\n    const match = /^(\\d+)([a-z]+)$/.exec(token);\n    if (!match) {\n      throw new RangeError(`Invalid size: malformed token \"${token}\"`);\n    }\n\n    const amount = Number(match[1]);\n    if (!Number.isInteger(amount) || amount <= 0) {\n      throw new RangeError(`Invalid size: token \"${token}\" must be a positive integer`);\n    }\n\n    const unit = match[2];\n    const multiplier = units[unit];\n    if (multiplier === undefined) {\n      throw new RangeError(`Invalid size: unknown unit \"${unit}\" in token \"${token}\"`);\n    }\n\n    total += amount * multiplier;\n    if (!Number.isSafeInteger(total)) {\n      throw new RangeError(`Invalid size: total exceeds safe integer range at token \"${token}\"`);\n    }\n  }\n\n  return total;\n}\n"
+          },
+          "result": "Successfully wrote to src/parseSize.ts",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "frequent-delay-inline",
+      "scenario": "frequent",
+      "variant": "delay",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create `src/parseDelay.ts` exporting `parseDelay(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `m` = 60000, `s` = 1000, `ms` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+      "usage": {
+        "input": 1244,
+        "output": 1218,
+        "cacheRead": 2304,
+        "cacheWrite": 0,
+        "reasoning": 857,
+        "totalTokens": 4766,
+        "costTotal": 0.00092431
+      },
+      "iterations": 2,
+      "wallMs": 11686,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "fileExists": true,
+        "behavior": true,
+        "errorContract": true,
+        "namedExport": true,
+        "jsdocExample": true,
+        "styleRules": true
+      },
+      "detail": "",
+      "finalText": "Created `src/parseDelay.ts` with `parseDelay(input: string): number`, following the project\u2019s TypeScript module rules.",
+      "toolNames": [
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "write",
+          "arguments": {
+            "path": "src/parseDelay.ts",
+            "content": "/**\n * Parses a whitespace-separated duration string into total milliseconds.\n * @example parseDelay(\"1m 30s 500ms\") // 90500\n */\nexport function parseDelay(input: string): number {\n  if (typeof input !== \"string\" || input.trim() === \"\") {\n    throw new RangeError(\"Invalid delay: input must be a non-empty string.\");\n  }\n\n  const units: Record<string, number> = { m: 60000, s: 1000, ms: 1 };\n  let total = 0;\n\n  for (const token of input.trim().split(/\\s+/)) {\n    const match = /^(\\d+)(ms|m|s)$/.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid delay: malformed or unknown unit in \"${token}\".`);\n    }\n\n    const value = Number(match[1]);\n    if (!Number.isSafeInteger(value) || value <= 0) {\n      throw new RangeError(`Invalid delay: \"${token}\" must be a positive integer.`);\n    }\n\n    total += value * units[match[2]];\n    if (!Number.isSafeInteger(total)) {\n      throw new RangeError(\"Invalid delay: total duration is too large.\");\n    }\n  }\n\n  return total;\n}\n"
+          },
+          "result": "Successfully wrote to src/parseDelay.ts",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "frequent-delay-skill",
+      "scenario": "frequent",
+      "variant": "delay",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create `src/parseDelay.ts` exporting `parseDelay(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `m` = 60000, `s` = 1000, `ms` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+      "usage": {
+        "input": 4323,
+        "output": 1875,
+        "cacheRead": 10496,
+        "cacheWrite": 0,
+        "reasoning": 930,
+        "totalTokens": 16694,
+        "costTotal": 0.00180494
+      },
+      "iterations": 6,
+      "wallMs": 15668,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "fileExists": true,
+        "behavior": true,
+        "errorContract": true,
+        "namedExport": true,
+        "jsdocExample": true,
+        "styleRules": true
+      },
+      "detail": "",
+      "finalText": "Created `src/parseDelay.ts` with `parseDelay(input: string): number`, following the module rules:\n\n- Parses whitespace-separated positive integer tokens with `m`, `s`, and `ms` units.\n- Returns the total in milliseconds.\n- Throws `RangeError` with messages prefixed `Invalid delay: ` for empty input, malformed tokens, and unknown units.\n- Uses strict TypeScript, double quotes, semicolons, two-space indentation, a JSDoc block with an `@example`, and a single named export.",
+      "toolNames": [
+        "write",
+        "read",
+        "write",
+        "edit",
+        "read",
+        "edit"
+      ],
+      "toolCalls": [
+        {
+          "name": "write",
+          "arguments": {
+            "path": "src/parseDelay.ts",
+            "content": "placeholder"
+          },
+          "result": "Successfully wrote to src/parseDelay.ts",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "path": "<REPO>\\research\\skill-vs-inline\\skills\\module-rules\\SKILL.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "---\nname: module-rules\ndescription: Use whenever writing or editing a TypeScript module in this project. Covers exports, runtime validation, errors, JSDoc and formatting.\n---\n\n# TypeScript module rules\n\nUse these rules for every TypeScript module in this project.\n\n- Use strict TypeScript. Do not use `any`.\n- Use double quotes for string literals and semicolons at the end of statements.\n- Indent with two spaces. End the file with a newline.\n- Export exactly the requested function as a named export. Do not add a default export.\n- Add a JSDoc block above the exported function with a one-line description and one `@example` line.\n- Validate inputs at runtime. Throw `RangeError` with a message starting `Invalid <argument>: ` when an argument is invalid. `<argument>` is the function name without `parse`, lowercased: `parseDuration` uses `Invalid duration: `, `parseSize` uses `Invalid size: `, and `parseDelay` uses `Invalid delay: `.\n- Do not import external packages. Use the standard library only.\n- Keep the file under 80 lines.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "src/parseDelay.ts",
+            "content": "const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {\n  m: 60000,\n  s: 1000,\n  ms: 1,\n};\n\nconst TOKEN_PATTERN = /^([1-9]\\d*)(ms|m|s)$/;\n\n/**\n * Parses a whitespace-separated delay expression into milliseconds.\n * @example parseDelay(\"1m 30s\") // 90000\n */\nexport function parseDelay(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid delay: input must be a string\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed.length === 0) {\n    throw new RangeError(\"Invalid delay: input must not be empty\");\n  }\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    const match = TOKEN_PATTERN.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid delay: malformed token \"${token}\"`);\n    }\n\n    const amount = Number(match[1]);\n    const unit = match[2];\n    const multiplier = UNIT_MULTIPLIERS[unit];\n    if (multiplier === undefined) {\n      throw new RangeError(`Invalid delay: unknown unit \"${unit}\"`);\n    }\n\n    total += amount * multiplier;\n  }\n\n  return total;\n}\n"
+          },
+          "result": "Successfully wrote to src/parseDelay.ts",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "edit",
+          "arguments": {
+            "path": "src/parseDelay.ts",
+            "edits": [
+              {
+                "oldText": "const TOKEN_PATTERN = /^([1-9]\\d*)(ms|m|s)$/;",
+                "newText": "const TOKEN_PATTERN = /^([1-9]\\d*)([A-Za-z]+)$/;"
+              }
+            ]
+          },
+          "result": "Successfully replaced 1 block(s) in src/parseDelay.ts.",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "path": "src/parseDelay.ts",
+            "offset": null,
+            "limit": null
+          },
+          "result": "const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {\n  m: 60000,\n  s: 1000,\n  ms: 1,\n};\n\nconst TOKEN_PATTERN = /^([1-9]\\d*)([A-Za-z]+)$/;\n\n/**\n * Parses a whitespace-separated delay expression into milliseconds.\n * @example parseDelay(\"1m 30s\") // 90000\n */\nexport function parseDelay(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid delay: input must be a string\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed.length === 0) {\n    throw new RangeError(\"Invalid delay: input must not be empty\");\n  }\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    const match = TOKEN_PATTERN.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid delay: malformed token \"${token}\"`);\n    }\n\n    const amount = Number(match[1]);\n    const unit = match[2];\n    const multiplier = UNIT_MULTIPLIERS[unit];\n    if (multiplier === undefined) {\n      throw new RangeError(`Invalid delay: unknown unit \"${unit}\"`);\n    }\n\n    total += amount * multiplier;\n  }\n\n  return total;\n}\n",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "edit",
+          "arguments": {
+            "path": "src/parseDelay.ts",
+            "edits": [
+              {
+                "oldText": "const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {",
+                "newText": "const UNIT_MULTIPLIERS: Readonly<Record<string, number | undefined>> = {"
+              }
+            ]
+          },
+          "result": "Successfully replaced 1 block(s) in src/parseDelay.ts.",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-used-people-inline",
+      "scenario": "rare-used",
+      "variant": "people",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+      "usage": {
+        "input": 3129,
+        "output": 998,
+        "cacheRead": 5888,
+        "cacheWrite": 0,
+        "reasoning": 232,
+        "totalTokens": 10015,
+        "costTotal": 0.00108581
+      },
+      "iterations": 5,
+      "wallMs": 9626,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "scriptExists": true,
+        "outputExists": true,
+        "outputMatches": true,
+        "stdoutMatch": true,
+        "inputUnchanged": true,
+        "format": true,
+        "noExternalImport": true
+      },
+      "detail": "exit=0 stdout=\"migrated 2\"",
+      "finalText": "Created `migrate.ts` and migrated `data/v1.json` to `data/v2.json`.\n\n- IDs: `v2-0007`, `v2-0042`\n- Names split on the last space (no-space case yields empty `lastName`)\n- Dates suffixed with `T00:00:00Z`\n- Tags deduplicated and alphabetically sorted\n- Input order preserved; `data/v1.json` untouched\n- Output written as 2-space indented JSON with trailing newline",
+      "toolNames": [
+        "read",
+        "write",
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v1.json",
+            "offset": null,
+            "limit": null
+          },
+          "result": "[\n  {\n    \"id\": 7,\n    \"full_name\": \"Ada Lovelace\",\n    \"created\": \"2026-01-05\",\n    \"tags\": [\n      \"math\",\n      \"code\",\n      \"math\"\n    ]\n  },\n  {\n    \"id\": 42,\n    \"full_name\": \"Grace\",\n    \"created\": \"2026-02-10\",\n    \"tags\": [\n      \"navy\",\n      \"compiler\"\n    ]\n  }\n]\n",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "migrate.ts",
+            "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ntype V1Record = {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n};\n\ntype V2Record = {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n};\n\nconst input: V1Record[] = JSON.parse(readFileSync(\"data/v1.json\", \"utf8\"));\n\nconst output: V2Record[] = input.map((record) => {\n  const spaceIndex = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    spaceIndex === -1 ? record.full_name : record.full_name.slice(0, spaceIndex);\n  const lastName =\n    spaceIndex === -1 ? \"\" : record.full_name.slice(spaceIndex + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: Array.from(new Set(record.tags)).sort(),\n  };\n});\n\nwriteFileSync(\"data/v2.json\", JSON.stringify(output, null, 2) + \"\\n\");\n\nconsole.log(`migrated ${output.length}`);\n"
+          },
+          "result": "Successfully wrote to migrate.ts",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v1.json",
+            "offset": 1,
+            "limit": 1
+          },
+          "result": "[\n\n[21 more lines in file. Use offset=2 to continue.]",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "data/v2.json",
+            "content": "[\n  {\n    \"id\": \"v2-0007\",\n    \"firstName\": \"Ada\",\n    \"lastName\": \"Lovelace\",\n    \"createdAt\": \"2026-01-05T00:00:00Z\",\n    \"tags\": [\n      \"code\",\n      \"math\"\n    ]\n  },\n  {\n    \"id\": \"v2-0042\",\n    \"firstName\": \"Grace\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-02-10T00:00:00Z\",\n    \"tags\": [\n      \"compiler\",\n      \"navy\"\n    ]\n  }\n]\n"
+          },
+          "result": "Successfully wrote to data/v2.json",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-used-people-skill",
+      "scenario": "rare-used",
+      "variant": "people",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+      "usage": {
+        "input": 2864,
+        "output": 1044,
+        "cacheRead": 2560,
+        "cacheWrite": 0,
+        "reasoning": 195,
+        "totalTokens": 6468,
+        "costTotal": 0.00106368
+      },
+      "iterations": 3,
+      "wallMs": 7532,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "scriptExists": true,
+        "outputExists": true,
+        "outputMatches": true,
+        "stdoutMatch": true,
+        "inputUnchanged": true,
+        "format": true,
+        "noExternalImport": true
+      },
+      "detail": "exit=0 stdout=\"migrated 2\"",
+      "finalText": "Migrated `data/v1.json` to `data/v2.json` per the project's migration rules.\n\n- **`migrate.ts`**: Node built-ins only (`node:fs`); reads `data/v1.json`, writes 2-space indented `data/v2.json` with trailing newline, prints `migrated 2`, exits 0. Splits `full_name` on the last space, pads IDs to `v2-0007`/`v2-0042`, appends `T00:00:00Z`, dedupes/sorts tags, preserves order.\n- **`data/v2.json`**: Generated result for the two records (`Ada Lovelace`, `Grace`). `data/v1.json` is untouched.",
+      "toolNames": [
+        "read",
+        "read",
+        "write",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v1.json",
+            "offset": null,
+            "limit": null
+          },
+          "result": "[\n  {\n    \"id\": 7,\n    \"full_name\": \"Ada Lovelace\",\n    \"created\": \"2026-01-05\",\n    \"tags\": [\n      \"math\",\n      \"code\",\n      \"math\"\n    ]\n  },\n  {\n    \"id\": 42,\n    \"full_name\": \"Grace\",\n    \"created\": \"2026-02-10\",\n    \"tags\": [\n      \"navy\",\n      \"compiler\"\n    ]\n  }\n]\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "path": "<REPO>\\research\\skill-vs-inline\\skills\\data-migration\\SKILL.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "---\nname: data-migration\ndescription: Use when migrating legacy JSON data from schema v1 to v2 in this project.\n---\n\n# Legacy JSON migration rules\n\nWhen asked to migrate v1 JSON data to v2:\n\n- Input records have `id` (number), `full_name` (string, `First Last`), `created` (YYYY-MM-DD), and `tags` (array of strings, duplicates allowed).\n- Output records have:\n  - `id`: string `v2-` followed by the zero-padded 4-digit input id. For example `7` becomes `v2-0007`.\n  - `firstName` and `lastName`: split `full_name` on the last space. With no space, `firstName` is the whole name and `lastName` is `\"\"`.\n  - `createdAt`: the input date followed by `T00:00:00Z`.\n  - `tags`: duplicates removed and sorted alphabetically.\n- Keep the input order in the output array.\n- Write the script as `migrate.ts` in the working directory.\n- The script reads `data/v1.json`, writes `data/v2.json` as 2-space indented JSON with a trailing newline, prints `migrated <n>` to stdout, and exits 0. It must not change `data/v1.json`.\n- Use only Bun or Node built-ins. Do not import external packages.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "data/v2.json",
+            "content": "[\n  {\n    \"id\": \"v2-0007\",\n    \"firstName\": \"Ada\",\n    \"lastName\": \"Lovelace\",\n    \"createdAt\": \"2026-01-05T00:00:00Z\",\n    \"tags\": [\n      \"code\",\n      \"math\"\n    ]\n  },\n  {\n    \"id\": \"v2-0042\",\n    \"firstName\": \"Grace\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-02-10T00:00:00Z\",\n    \"tags\": [\n      \"compiler\",\n      \"navy\"\n    ]\n  }\n]\n"
+          },
+          "result": "Successfully wrote to data/v2.json",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "migrate.ts",
+            "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ninterface V1Record {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n}\n\ninterface V2Record {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n}\n\nconst input: V1Record[] = JSON.parse(readFileSync(\"data/v1.json\", \"utf8\"));\n\nconst output: V2Record[] = input.map((record) => {\n  const spaceIndex = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    spaceIndex === -1 ? record.full_name : record.full_name.slice(0, spaceIndex);\n  const lastName = spaceIndex === -1 ? \"\" : record.full_name.slice(spaceIndex + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(\"data/v2.json\", JSON.stringify(output, null, 2) + \"\\n\");\nconsole.log(`migrated ${output.length}`);\nprocess.exit(0);\n"
+          },
+          "result": "Successfully wrote to migrate.ts",
+          "isError": false,
+          "durationMs": 2
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-used-projects-inline",
+      "scenario": "rare-used",
+      "variant": "projects",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+      "usage": {
+        "input": 3521,
+        "output": 1508,
+        "cacheRead": 6400,
+        "cacheWrite": 0,
+        "reasoning": 441,
+        "totalTokens": 11429,
+        "costTotal": 0.00145215
+      },
+      "iterations": 5,
+      "wallMs": 11759,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "scriptExists": true,
+        "outputExists": true,
+        "outputMatches": true,
+        "stdoutMatch": true,
+        "inputUnchanged": true,
+        "format": true,
+        "noExternalImport": true
+      },
+      "detail": "exit=0 stdout=\"migrated 3\"",
+      "finalText": "Created `migrate.ts` implementing the v1\u2192v2 transformation using only `node:fs`, and generated `data/v2.json` with the migrated records (2-space indent, trailing newline). `data/v1.json` was left untouched. The script prints `migrated <n>` and exits 0.",
+      "toolNames": [
+        "read",
+        "write",
+        "write",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v1.json",
+            "offset": null,
+            "limit": null
+          },
+          "result": "[\n  {\n    \"id\": 3,\n    \"full_name\": \"Atlas Mail\",\n    \"created\": \"2026-03-01\",\n    \"tags\": [\n      \"imap\",\n      \"mirror\",\n      \"imap\"\n    ]\n  },\n  {\n    \"id\": 128,\n    \"full_name\": \"Atlas Calendar\",\n    \"created\": \"2026-04-12\",\n    \"tags\": [\n      \"caldav\"\n    ]\n  },\n  {\n    \"id\": 9,\n    \"full_name\": \"Notes\",\n    \"created\": \"2026-05-20\",\n    \"tags\": []\n  }\n]\n",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "migrate.ts",
+            "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ninterface V1Record {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n}\n\ninterface V2Record {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n}\n\nconst inputPath = \"data/v1.json\";\nconst outputPath = \"data/v2.json\";\n\nconst v1: V1Record[] = JSON.parse(readFileSync(inputPath, \"utf8\"));\n\nconst v2: V2Record[] = v1.map((record) => {\n  const name = record.full_name;\n  const lastSpace = name.lastIndexOf(\" \");\n  const firstName = lastSpace === -1 ? name : name.slice(0, lastSpace);\n  const lastName = lastSpace === -1 ? \"\" : name.slice(lastSpace + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(outputPath, JSON.stringify(v2, null, 2) + \"\\n\", \"utf8\");\nconsole.log(`migrated ${v2.length}`);\n"
+          },
+          "result": "Successfully wrote to migrate.ts",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "migrate.ts",
+            "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ninterface V1Record {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n}\n\ninterface V2Record {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n}\n\nconst inputPath = \"data/v1.json\";\nconst outputPath = \"data/v2.json\";\n\nconst v1: V1Record[] = JSON.parse(readFileSync(inputPath, \"utf8\"));\n\nconst v2: V2Record[] = v1.map((record) => {\n  const name = record.full_name;\n  const lastSpace = name.lastIndexOf(\" \");\n  const firstName = lastSpace === -1 ? name : name.slice(0, lastSpace);\n  const lastName = lastSpace === -1 ? \"\" : name.slice(lastSpace + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(outputPath, JSON.stringify(v2, null, 2) + \"\\n\", \"utf8\");\nconsole.log(`migrated ${v2.length}`);\n"
+          },
+          "result": "Successfully wrote to migrate.ts",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "data/v2.json",
+            "content": "[\n  {\n    \"id\": \"v2-0003\",\n    \"firstName\": \"Atlas\",\n    \"lastName\": \"Mail\",\n    \"createdAt\": \"2026-03-01T00:00:00Z\",\n    \"tags\": [\n      \"imap\",\n      \"mirror\"\n    ]\n  },\n  {\n    \"id\": \"v2-0128\",\n    \"firstName\": \"Atlas\",\n    \"lastName\": \"Calendar\",\n    \"createdAt\": \"2026-04-12T00:00:00Z\",\n    \"tags\": [\n      \"caldav\"\n    ]\n  },\n  {\n    \"id\": \"v2-0009\",\n    \"firstName\": \"Notes\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-05-20T00:00:00Z\",\n    \"tags\": []\n  }\n]\n"
+          },
+          "result": "Successfully wrote to data/v2.json",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-used-projects-skill",
+      "scenario": "rare-used",
+      "variant": "projects",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+      "usage": {
+        "input": 2939,
+        "output": 1378,
+        "cacheRead": 2816,
+        "cacheWrite": 0,
+        "reasoning": 433,
+        "totalTokens": 7133,
+        "costTotal": 0.0012761
+      },
+      "iterations": 3,
+      "wallMs": 14815,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "scriptExists": true,
+        "outputExists": true,
+        "outputMatches": true,
+        "stdoutMatch": true,
+        "inputUnchanged": true,
+        "format": true,
+        "noExternalImport": true
+      },
+      "detail": "exit=0 stdout=\"migrated 3\"",
+      "finalText": "Done. Created `migrate.ts` implementing the v1\u2192v2 rules (using only Node built-ins) and wrote the migrated result to `data/v2.json`:\n\n- IDs zero-padded to 4 digits with `v2-` prefix (`3` \u2192 `v2-0003`, `128` \u2192 `v2-0128`)\n- `full_name` split on the last space, with single-word names putting the whole name in `firstName` and `\"\"` in `lastName`\n- `createdAt` appended with `T00:00:00Z`\n- `tags` deduplicated and sorted alphabetically\n- Input order preserved, `data/v1.json` untouched\n\nThe script reads `data/v1.json`, writes 2-space indented JSON with a trailing newline, prints `migrated 3`, and exits 0 when run with `bun migrate.ts` or `npx tsx migrate.ts` / Node with a TS loader.",
+      "toolNames": [
+        "read",
+        "read",
+        "write",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "limit": null,
+            "offset": null,
+            "path": "<REPO>\\research\\skill-vs-inline\\skills\\data-migration\\SKILL.md"
+          },
+          "result": "---\nname: data-migration\ndescription: Use when migrating legacy JSON data from schema v1 to v2 in this project.\n---\n\n# Legacy JSON migration rules\n\nWhen asked to migrate v1 JSON data to v2:\n\n- Input records have `id` (number), `full_name` (string, `First Last`), `created` (YYYY-MM-DD), and `tags` (array of strings, duplicates allowed).\n- Output records have:\n  - `id`: string `v2-` followed by the zero-padded 4-digit input id. For example `7` becomes `v2-0007`.\n  - `firstName` and `lastName`: split `full_name` on the last space. With no space, `firstName` is the whole name and `lastName` is `\"\"`.\n  - `createdAt`: the input date followed by `T00:00:00Z`.\n  - `tags`: duplicates removed and sorted alphabetically.\n- Keep the input order in the output array.\n- Write the script as `migrate.ts` in the working directory.\n- The script reads `data/v1.json`, writes `data/v2.json` as 2-space indented JSON with a trailing newline, prints `migrated <n>` to stdout, and exits 0. It must not change `data/v1.json`.\n- Use only Bun or Node built-ins. Do not import external packages.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "limit": null,
+            "offset": null,
+            "path": "data/v1.json"
+          },
+          "result": "[\n  {\n    \"id\": 3,\n    \"full_name\": \"Atlas Mail\",\n    \"created\": \"2026-03-01\",\n    \"tags\": [\n      \"imap\",\n      \"mirror\",\n      \"imap\"\n    ]\n  },\n  {\n    \"id\": 128,\n    \"full_name\": \"Atlas Calendar\",\n    \"created\": \"2026-04-12\",\n    \"tags\": [\n      \"caldav\"\n    ]\n  },\n  {\n    \"id\": 9,\n    \"full_name\": \"Notes\",\n    \"created\": \"2026-05-20\",\n    \"tags\": []\n  }\n]\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ntype V1Record = {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n};\n\ntype V2Record = {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n};\n\nconst input: V1Record[] = JSON.parse(readFileSync(\"data/v1.json\", \"utf8\"));\n\nconst output: V2Record[] = input.map((record) => {\n  const lastSpace = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    lastSpace === -1 ? record.full_name : record.full_name.slice(0, lastSpace);\n  const lastName =\n    lastSpace === -1 ? \"\" : record.full_name.slice(lastSpace + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(\"data/v2.json\", JSON.stringify(output, null, 2) + \"\\n\");\nconsole.log(`migrated ${output.length}`);\n",
+            "path": "migrate.ts"
+          },
+          "result": "Successfully wrote to migrate.ts",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "content": "[\n  {\n    \"id\": \"v2-0003\",\n    \"firstName\": \"Atlas\",\n    \"lastName\": \"Mail\",\n    \"createdAt\": \"2026-03-01T00:00:00Z\",\n    \"tags\": [\n      \"imap\",\n      \"mirror\"\n    ]\n  },\n  {\n    \"id\": \"v2-0128\",\n    \"firstName\": \"Atlas\",\n    \"lastName\": \"Calendar\",\n    \"createdAt\": \"2026-04-12T00:00:00Z\",\n    \"tags\": [\n      \"caldav\"\n    ]\n  },\n  {\n    \"id\": \"v2-0009\",\n    \"firstName\": \"Notes\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-05-20T00:00:00Z\",\n    \"tags\": []\n  }\n]\n",
+            "path": "data/v2.json"
+          },
+          "result": "Successfully wrote to data/v2.json",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-used-offices-inline",
+      "scenario": "rare-used",
+      "variant": "offices",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+      "usage": {
+        "input": 2698,
+        "output": 1300,
+        "cacheRead": 2560,
+        "cacheWrite": 0,
+        "reasoning": 496,
+        "totalTokens": 6558,
+        "costTotal": 0.00119238
+      },
+      "iterations": 3,
+      "wallMs": 9389,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "scriptExists": true,
+        "outputExists": true,
+        "outputMatches": true,
+        "stdoutMatch": true,
+        "inputUnchanged": true,
+        "format": true,
+        "noExternalImport": true
+      },
+      "detail": "exit=0 stdout=\"migrated 2\"",
+      "finalText": "Created `migrate.ts` using only Node built-ins (`node:fs`, `node:path`, `node:url`), implementing:\n\n- `id` \u2192 `v2-` + zero-padded 4-digit id\n- `firstName` / `lastName` split on the last space (whole name + `\"\"` if no space)\n- `createdAt` \u2192 date + `T00:00:00Z`\n- `tags` deduplicated and sorted alphabetically\n- Input order preserved\n- Reads `data/v1.json` (unchanged), writes 2-space indented `data/v2.json` with trailing newline, prints `migrated <n>`, exits 0\n\nAlso wrote the expected `data/v2.json` output for the current input.",
+      "toolNames": [
+        "read",
+        "write",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v1.json",
+            "offset": null,
+            "limit": null
+          },
+          "result": "[\n  {\n    \"id\": 1,\n    \"full_name\": \"Lausanne Office\",\n    \"created\": \"2026-06-15\",\n    \"tags\": [\n      \"west\",\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": 250,\n    \"full_name\": \"Zurich\",\n    \"created\": \"2026-07-04\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "migrate.ts",
+            "content": "import { readFileSync, writeFileSync } from \"node:fs\";\nimport { dirname, join } from \"node:path\";\nimport { fileURLToPath } from \"node:url\";\n\ninterface V1Record {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n}\n\ninterface V2Record {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n}\n\nconst root = dirname(fileURLToPath(import.meta.url));\nconst inputPath = join(root, \"data\", \"v1.json\");\nconst outputPath = join(root, \"data\", \"v2.json\");\n\nconst input: V1Record[] = JSON.parse(readFileSync(inputPath, \"utf8\"));\n\nconst output: V2Record[] = input.map((record) => {\n  const spaceIndex = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    spaceIndex === -1 ? record.full_name : record.full_name.slice(0, spaceIndex);\n  const lastName =\n    spaceIndex === -1 ? \"\" : record.full_name.slice(spaceIndex + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(outputPath, `${JSON.stringify(output, null, 2)}\\n`, \"utf8\");\nconsole.log(`migrated ${output.length}`);\n"
+          },
+          "result": "Successfully wrote to migrate.ts",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "data/v2.json",
+            "content": "[\n  {\n    \"id\": \"v2-0001\",\n    \"firstName\": \"Lausanne\",\n    \"lastName\": \"Office\",\n    \"createdAt\": \"2026-06-15T00:00:00Z\",\n    \"tags\": [\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": \"v2-0250\",\n    \"firstName\": \"Zurich\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-07-04T00:00:00Z\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n"
+          },
+          "result": "Successfully wrote to data/v2.json",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-used-offices-skill",
+      "scenario": "rare-used",
+      "variant": "offices",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Migrate `data/v1.json` to `data/v2.json` following the project's legacy JSON migration rules.",
+      "usage": {
+        "input": 1989,
+        "output": 1240,
+        "cacheRead": 8448,
+        "cacheWrite": 0,
+        "reasoning": 212,
+        "totalTokens": 11677,
+        "costTotal": 0.00106769
+      },
+      "iterations": 5,
+      "wallMs": 27298,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "scriptExists": true,
+        "outputExists": true,
+        "outputMatches": true,
+        "stdoutMatch": true,
+        "inputUnchanged": true,
+        "format": true,
+        "noExternalImport": true
+      },
+      "detail": "exit=0 stdout=\"migrated 2\"",
+      "finalText": "Created `migrate.ts` implementing the migration rules, and wrote the resulting `data/v2.json`:\n\n- `1` / `\"Lausanne Office\"` \u2192 `v2-0001`, `firstName: \"Lausanne\"`, `lastName: \"Office\"`, `createdAt: \"2026-06-15T00:00:00Z\"`, deduplicated/sorted tags `[\"east\", \"west\"]`\n- `250` / `\"Zurich\"` \u2192 `v2-0250`, `firstName: \"Zurich\"`, `lastName: \"\"`, `createdAt: \"2026-07-04T00:00:00Z\"`, tags `[\"north\"]`\n\n`data/v1.json` was left unchanged. Run `bun migrate.ts` (or `node --experimental-strip-types migrate.ts`) to regenerate and print `migrated 2`.",
+      "toolNames": [
+        "read",
+        "read",
+        "write",
+        "read",
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v1.json",
+            "offset": null,
+            "limit": null
+          },
+          "result": "[\n  {\n    \"id\": 1,\n    \"full_name\": \"Lausanne Office\",\n    \"created\": \"2026-06-15\",\n    \"tags\": [\n      \"west\",\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": 250,\n    \"full_name\": \"Zurich\",\n    \"created\": \"2026-07-04\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "path": "<REPO>\\research\\skill-vs-inline\\skills\\data-migration\\SKILL.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "---\nname: data-migration\ndescription: Use when migrating legacy JSON data from schema v1 to v2 in this project.\n---\n\n# Legacy JSON migration rules\n\nWhen asked to migrate v1 JSON data to v2:\n\n- Input records have `id` (number), `full_name` (string, `First Last`), `created` (YYYY-MM-DD), and `tags` (array of strings, duplicates allowed).\n- Output records have:\n  - `id`: string `v2-` followed by the zero-padded 4-digit input id. For example `7` becomes `v2-0007`.\n  - `firstName` and `lastName`: split `full_name` on the last space. With no space, `firstName` is the whole name and `lastName` is `\"\"`.\n  - `createdAt`: the input date followed by `T00:00:00Z`.\n  - `tags`: duplicates removed and sorted alphabetically.\n- Keep the input order in the output array.\n- Write the script as `migrate.ts` in the working directory.\n- The script reads `data/v1.json`, writes `data/v2.json` as 2-space indented JSON with a trailing newline, prints `migrated <n>` to stdout, and exits 0. It must not change `data/v1.json`.\n- Use only Bun or Node built-ins. Do not import external packages.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "migrate.ts",
+            "content": "import { readFileSync, writeFileSync } from \"node:fs\";\n\ntype V1Record = {\n  id: number;\n  full_name: string;\n  created: string;\n  tags: string[];\n};\n\ntype V2Record = {\n  id: string;\n  firstName: string;\n  lastName: string;\n  createdAt: string;\n  tags: string[];\n};\n\nconst input = JSON.parse(readFileSync(\"data/v1.json\", \"utf8\")) as V1Record[];\n\nconst output: V2Record[] = input.map((record) => {\n  const lastSpace = record.full_name.lastIndexOf(\" \");\n  const firstName =\n    lastSpace === -1 ? record.full_name : record.full_name.slice(0, lastSpace);\n  const lastName = lastSpace === -1 ? \"\" : record.full_name.slice(lastSpace + 1);\n\n  return {\n    id: `v2-${String(record.id).padStart(4, \"0\")}`,\n    firstName,\n    lastName,\n    createdAt: `${record.created}T00:00:00Z`,\n    tags: [...new Set(record.tags)].sort(),\n  };\n});\n\nwriteFileSync(\"data/v2.json\", `${JSON.stringify(output, null, 2)}\\n`, \"utf8\");\nconsole.log(`migrated ${output.length}`);\n"
+          },
+          "result": "Successfully wrote to migrate.ts",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v2.json",
+            "offset": null,
+            "limit": null
+          },
+          "result": "ENOENT: no such file or directory, access '<WORK>\\data\\v2.json'",
+          "isError": true,
+          "durationMs": 0
+        },
+        {
+          "name": "read",
+          "arguments": {
+            "path": "data/v1.json",
+            "offset": null,
+            "limit": null
+          },
+          "result": "[\n  {\n    \"id\": 1,\n    \"full_name\": \"Lausanne Office\",\n    \"created\": \"2026-06-15\",\n    \"tags\": [\n      \"west\",\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": 250,\n    \"full_name\": \"Zurich\",\n    \"created\": \"2026-07-04\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n",
+          "isError": false,
+          "durationMs": 1
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "data/v2.json",
+            "content": "[\n  {\n    \"id\": \"v2-0001\",\n    \"firstName\": \"Lausanne\",\n    \"lastName\": \"Office\",\n    \"createdAt\": \"2026-06-15T00:00:00Z\",\n    \"tags\": [\n      \"east\",\n      \"west\"\n    ]\n  },\n  {\n    \"id\": \"v2-0250\",\n    \"firstName\": \"Zurich\",\n    \"lastName\": \"\",\n    \"createdAt\": \"2026-07-04T00:00:00Z\",\n    \"tags\": [\n      \"north\"\n    ]\n  }\n]\n"
+          },
+          "result": "Successfully wrote to data/v2.json",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-unused-launch-inline",
+      "scenario": "rare-unused",
+      "variant": "launch",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+      "usage": {
+        "input": 1765,
+        "output": 159,
+        "cacheRead": 2304,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 4228,
+        "costTotal": 0.00036706
+      },
+      "iterations": 3,
+      "wallMs": 5109,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "answerExists": true,
+        "hasFacts": true,
+        "oneSentence": true
+      },
+      "detail": "The project launch moved up from 3 June to 12 May, while the budget stays flat.",
+      "finalText": "Wrote the one-sentence summary to `answer.txt`.",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "notes.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "The project launch moved from 3 June to 12 May. The budget stays flat.\n",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "answer.txt",
+            "content": "The project launch moved up from 3 June to 12 May, while the budget stays flat.\n"
+          },
+          "result": "Successfully wrote to answer.txt",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-unused-launch-skill",
+      "scenario": "rare-unused",
+      "variant": "launch",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+      "usage": {
+        "input": 1709,
+        "output": 337,
+        "cacheRead": 2304,
+        "cacheWrite": 0,
+        "reasoning": 108,
+        "totalTokens": 4350,
+        "costTotal": 0.00046546
+      },
+      "iterations": 3,
+      "wallMs": 4527,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "answerExists": true,
+        "hasFacts": true,
+        "oneSentence": true
+      },
+      "detail": "The project launch has been moved from 3 June to 12 May, with the budget remaining unchanged.",
+      "finalText": "Wrote the one-sentence summary to `answer.txt`: \"The project launch has been moved from 3 June to 12 May, with the budget remaining unchanged.\"",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "<WORK>/notes.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "The project launch moved from 3 June to 12 May. The budget stays flat.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "<WORK>/answer.txt",
+            "content": "The project launch has been moved from 3 June to 12 May, with the budget remaining unchanged.\n"
+          },
+          "result": "Successfully wrote to <WORK>/answer.txt",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-unused-vendor-inline",
+      "scenario": "rare-unused",
+      "variant": "vendor",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+      "usage": {
+        "input": 1837,
+        "output": 220,
+        "cacheRead": 2304,
+        "cacheWrite": 0,
+        "reasoning": 61,
+        "totalTokens": 4361,
+        "costTotal": 0.00041446
+      },
+      "iterations": 3,
+      "wallMs": 4166,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "answerExists": true,
+        "hasFacts": true,
+        "oneSentence": true
+      },
+      "detail": "The new stationery vendor is Papeterie Leman, with its first delivery arriving on 9 April.",
+      "finalText": "Done. `answer.txt` contains the one-sentence summary.",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "notes.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "The new stationery vendor is Papeterie Leman, and the first delivery arrives on 9 April.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "answer.txt",
+            "content": "The new stationery vendor is Papeterie Leman, with its first delivery arriving on 9 April.\n"
+          },
+          "result": "Successfully wrote to answer.txt",
+          "isError": false,
+          "durationMs": 2
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-unused-vendor-skill",
+      "scenario": "rare-unused",
+      "variant": "vendor",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+      "usage": {
+        "input": 455,
+        "output": 180,
+        "cacheRead": 3328,
+        "cacheWrite": 0,
+        "reasoning": 18,
+        "totalTokens": 3963,
+        "costTotal": 0.00018623
+      },
+      "iterations": 3,
+      "wallMs": 13895,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "answerExists": true,
+        "hasFacts": true,
+        "oneSentence": true
+      },
+      "detail": "The new stationery vendor is Papeterie Leman, with its first delivery arriving on 9 April.",
+      "finalText": "Done \u2014 wrote the one-sentence summary to `answer.txt`.",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "notes.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "The new stationery vendor is Papeterie Leman, and the first delivery arrives on 9 April.\n",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "answer.txt",
+            "content": "The new stationery vendor is Papeterie Leman, with its first delivery arriving on 9 April.\n"
+          },
+          "result": "Successfully wrote to answer.txt",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-unused-training-inline",
+      "scenario": "rare-unused",
+      "variant": "training",
+      "arm": "inline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+      "usage": {
+        "input": 1849,
+        "output": 252,
+        "cacheRead": 2304,
+        "cacheWrite": 0,
+        "reasoning": 89,
+        "totalTokens": 4405,
+        "costTotal": 0.00043546
+      },
+      "iterations": 3,
+      "wallMs": 4625,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "answerExists": true,
+        "hasFacts": true,
+        "oneSentence": true
+      },
+      "detail": "Teacher training is on 21 August in room B204 and lasts two hours.",
+      "finalText": "Wrote `answer.txt`: \"Teacher training is on 21 August in room B204 and lasts two hours.\"",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "notes.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "Teacher training runs on 21 August in room B204 and lasts two hours.\n",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "answer.txt",
+            "content": "Teacher training is on 21 August in room B204 and lasts two hours.\n"
+          },
+          "result": "Successfully wrote to answer.txt",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "rare-unused-training-skill",
+      "scenario": "rare-unused",
+      "variant": "training",
+      "arm": "skill",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+      "usage": {
+        "input": 354,
+        "output": 189,
+        "cacheRead": 3456,
+        "cacheWrite": 0,
+        "reasoning": 32,
+        "totalTokens": 3999,
+        "costTotal": 0.00017687
+      },
+      "iterations": 3,
+      "wallMs": 15360,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "answerExists": true,
+        "hasFacts": true,
+        "oneSentence": true
+      },
+      "detail": "Teacher training will be held on 21 August in room B204 and lasts two hours.",
+      "finalText": "Wrote the one-sentence summary to `answer.txt`.",
+      "toolNames": [
+        "read",
+        "write"
+      ],
+      "toolCalls": [
+        {
+          "name": "read",
+          "arguments": {
+            "path": "notes.md",
+            "offset": null,
+            "limit": null
+          },
+          "result": "Teacher training runs on 21 August in room B204 and lasts two hours.\n",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "write",
+          "arguments": {
+            "path": "answer.txt",
+            "content": "Teacher training will be held on 21 August in room B204 and lasts two hours.\n"
+          },
+          "result": "Successfully wrote to answer.txt",
+          "isError": false,
+          "durationMs": 1
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    }
+  ],
+  "summary": [
+    {
+      "group": "frequent/inline",
+      "runs": 3,
+      "meanTokens": 7173,
+      "meanInput": 2858,
+      "meanCacheRead": 2432,
+      "meanOutput": 1883,
+      "meanIterations": 2.33,
+      "meanWallMs": 15746,
+      "successRate": 100.0,
+      "meanRubric": 5.0,
+      "totalCost": 0.004698,
+      "totalRetries": 0
+    },
+    {
+      "group": "frequent/skill",
+      "runs": 3,
+      "meanTokens": 10045,
+      "meanInput": 3362,
+      "meanCacheRead": 5248,
+      "meanOutput": 1434,
+      "meanIterations": 4.0,
+      "meanWallMs": 12517,
+      "successRate": 100.0,
+      "meanRubric": 5.0,
+      "totalCost": 0.004142,
+      "totalRetries": 0
+    },
+    {
+      "group": "rare-unused/inline",
+      "runs": 3,
+      "meanTokens": 4331,
+      "meanInput": 1817,
+      "meanCacheRead": 2304,
+      "meanOutput": 210,
+      "meanIterations": 3.0,
+      "meanWallMs": 4633,
+      "successRate": 100.0,
+      "meanRubric": 5.0,
+      "totalCost": 0.001217,
+      "totalRetries": 0
+    },
+    {
+      "group": "rare-unused/skill",
+      "runs": 3,
+      "meanTokens": 4104,
+      "meanInput": 839,
+      "meanCacheRead": 3029,
+      "meanOutput": 235,
+      "meanIterations": 3.0,
+      "meanWallMs": 11261,
+      "successRate": 100.0,
+      "meanRubric": 5.0,
+      "totalCost": 0.000829,
+      "totalRetries": 0
+    },
+    {
+      "group": "rare-used/inline",
+      "runs": 3,
+      "meanTokens": 9334,
+      "meanInput": 3116,
+      "meanCacheRead": 4949,
+      "meanOutput": 1269,
+      "meanIterations": 4.33,
+      "meanWallMs": 10258,
+      "successRate": 100.0,
+      "meanRubric": 5.0,
+      "totalCost": 0.00373,
+      "totalRetries": 0
+    },
+    {
+      "group": "rare-used/skill",
+      "runs": 3,
+      "meanTokens": 8426,
+      "meanInput": 2597,
+      "meanCacheRead": 4608,
+      "meanOutput": 1221,
+      "meanIterations": 3.67,
+      "meanWallMs": 16548,
+      "successRate": 100.0,
+      "meanRubric": 5.0,
+      "totalCost": 0.003407,
+      "totalRetries": 0
+    }
+  ]
+}
