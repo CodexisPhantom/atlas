@@ -4,6 +4,7 @@
 	import ArrowsClockwiseIcon from 'phosphor-svelte/lib/ArrowsClockwise';
 	import CheckIcon from 'phosphor-svelte/lib/Check';
 	import FileIcon from 'phosphor-svelte/lib/File';
+	import NotePencilIcon from 'phosphor-svelte/lib/NotePencil';
 	import SparkleIcon from 'phosphor-svelte/lib/Sparkle';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import { untrack } from 'svelte';
@@ -18,6 +19,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
+	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -285,6 +287,39 @@
 				</Alert.Root>
 			{/if}
 		</header>
+
+		<Card.Root>
+			<Card.Header>
+				<Card.Title class="flex items-center gap-2">
+					<NotePencilIcon class="size-4 text-muted-foreground" />
+					Notes
+					{#if thread.notes.length}
+						<Badge variant="secondary">{thread.notes.length}</Badge>
+					{/if}
+				</Card.Title>
+				<Card.Description>Notes linked to this thread.</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				{#if thread.notes.length}
+					<div class="flex flex-col gap-3">
+						{#each thread.notes as note, index (note.id)}
+							{#if index > 0}<Separator />{/if}
+							<div class="flex flex-col gap-1">
+								<p class="text-sm break-words whitespace-pre-wrap">{note.content}</p>
+								<time class="text-xs text-muted-foreground" datetime={iso(note.createdAt)}>
+									{when(note.createdAt)}
+								</time>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<p class="text-sm text-muted-foreground">
+						No notes on this thread yet. Ask Atlas in
+						<a href="/chat" class="underline hover:text-foreground">chat</a> to take one.
+					</p>
+				{/if}
+			</Card.Content>
+		</Card.Root>
 
 		<div class="space-y-3">
 			{#each thread.messages as message (message.id)}
