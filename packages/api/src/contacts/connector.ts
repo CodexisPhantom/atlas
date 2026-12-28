@@ -304,7 +304,7 @@ export async function openCardConnector(config: CardConnectionConfig): Promise<C
     let url = new URL(href, base);
     let requestMethod = method;
     let body = options.body;
-    const headers: Record<string, string> = { ...(options.headers ?? {}) };
+    const headers: Record<string, string> = { ...options.headers };
     for (let redirects = 0; redirects <= 5; redirects++) {
       const response = await fetch(url, {
         method: requestMethod,
