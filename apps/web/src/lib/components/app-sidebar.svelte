@@ -4,6 +4,7 @@
 	import CaretUpDownIcon from 'phosphor-svelte/lib/CaretUpDown';
 	import ChatCircleIcon from 'phosphor-svelte/lib/ChatCircle';
 	import CompassIcon from 'phosphor-svelte/lib/Compass';
+	import ListChecksIcon from 'phosphor-svelte/lib/ListChecks';
 	import PlugsIcon from 'phosphor-svelte/lib/Plugs';
 	import SealCheckIcon from 'phosphor-svelte/lib/SealCheck';
 	import SignOutIcon from 'phosphor-svelte/lib/SignOut';
@@ -23,6 +24,7 @@
 	const items = [
 		{ title: 'Dashboard', href: '/dashboard', icon: SquaresFourIcon },
 		{ title: 'Inbox', href: '/inbox', icon: TrayIcon },
+		{ title: 'Tasks', href: '/tasks', icon: ListChecksIcon },
 		{ title: 'Chat', href: '/chat', icon: ChatCircleIcon },
 		{ title: 'Approvals', href: '/approvals', icon: SealCheckIcon },
 		{ title: 'Connectors', href: '/connectors', icon: PlugsIcon }

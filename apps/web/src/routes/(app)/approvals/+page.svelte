@@ -70,8 +70,15 @@
 					? 'outline'
 					: 'destructive';
 
+	const actionLabels: Record<string, string> = {
+		send_email: 'Send email',
+		create_task: 'Create task',
+		prioritize_task: 'Prioritize task',
+		set_task_due_date: 'Set due date',
+		complete_task: 'Complete task'
+	};
 	const actionLabel = (actionType: string) =>
-		actionType === 'send_email' ? 'Send email' : actionType.replaceAll('_', ' ');
+		actionLabels[actionType] ?? actionType.replaceAll('_', ' ');
 
 	function upsert(list: Proposal[], proposal: Proposal): Proposal[] {
 		const index = list.findIndex((p) => p.id === proposal.id);
