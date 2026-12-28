@@ -1,0 +1,118 @@
+{
+  "runId": "frequent-delay-skill",
+  "scenario": "frequent",
+  "variant": "delay",
+  "arm": "skill",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create `src/parseDelay.ts` exporting `parseDelay(input: string): number`. Parse a whitespace-separated sequence of positive integer tokens with the units `m` = 60000, `s` = 1000, `ms` = 1, and return the total in base units. Reject empty input, unknown units, or malformed tokens. Follow the project's TypeScript module rules.",
+  "usage": {
+    "input": 4323,
+    "output": 1875,
+    "cacheRead": 10496,
+    "cacheWrite": 0,
+    "reasoning": 930,
+    "totalTokens": 16694,
+    "costTotal": 0.00180494
+  },
+  "iterations": 6,
+  "wallMs": 15668,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "fileExists": true,
+    "behavior": true,
+    "errorContract": true,
+    "namedExport": true,
+    "jsdocExample": true,
+    "styleRules": true
+  },
+  "detail": "",
+  "finalText": "Created `src/parseDelay.ts` with `parseDelay(input: string): number`, following the module rules:\n\n- Parses whitespace-separated positive integer tokens with `m`, `s`, and `ms` units.\n- Returns the total in milliseconds.\n- Throws `RangeError` with messages prefixed `Invalid delay: ` for empty input, malformed tokens, and unknown units.\n- Uses strict TypeScript, double quotes, semicolons, two-space indentation, a JSDoc block with an `@example`, and a single named export.",
+  "toolNames": [
+    "write",
+    "read",
+    "write",
+    "edit",
+    "read",
+    "edit"
+  ],
+  "toolCalls": [
+    {
+      "name": "write",
+      "arguments": {
+        "path": "src/parseDelay.ts",
+        "content": "placeholder"
+      },
+      "result": "Successfully wrote to src/parseDelay.ts",
+      "isError": false,
+      "durationMs": 2
+    },
+    {
+      "name": "read",
+      "arguments": {
+        "path": "<REPO>\\research\\skill-vs-inline\\skills\\module-rules\\SKILL.md",
+        "offset": null,
+        "limit": null
+      },
+      "result": "---\nname: module-rules\ndescription: Use whenever writing or editing a TypeScript module in this project. Covers exports, runtime validation, errors, JSDoc and formatting.\n---\n\n# TypeScript module rules\n\nUse these rules for every TypeScript module in this project.\n\n- Use strict TypeScript. Do not use `any`.\n- Use double quotes for string literals and semicolons at the end of statements.\n- Indent with two spaces. End the file with a newline.\n- Export exactly the requested function as a named export. Do not add a default export.\n- Add a JSDoc block above the exported function with a one-line description and one `@example` line.\n- Validate inputs at runtime. Throw `RangeError` with a message starting `Invalid <argument>: ` when an argument is invalid. `<argument>` is the function name without `parse`, lowercased: `parseDuration` uses `Invalid duration: `, `parseSize` uses `Invalid size: `, and `parseDelay` uses `Invalid delay: `.\n- Do not import external packages. Use the standard library only.\n- Keep the file under 80 lines.\n",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "src/parseDelay.ts",
+        "content": "const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {\n  m: 60000,\n  s: 1000,\n  ms: 1,\n};\n\nconst TOKEN_PATTERN = /^([1-9]\\d*)(ms|m|s)$/;\n\n/**\n * Parses a whitespace-separated delay expression into milliseconds.\n * @example parseDelay(\"1m 30s\") // 90000\n */\nexport function parseDelay(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid delay: input must be a string\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed.length === 0) {\n    throw new RangeError(\"Invalid delay: input must not be empty\");\n  }\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    const match = TOKEN_PATTERN.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid delay: malformed token \"${token}\"`);\n    }\n\n    const amount = Number(match[1]);\n    const unit = match[2];\n    const multiplier = UNIT_MULTIPLIERS[unit];\n    if (multiplier === undefined) {\n      throw new RangeError(`Invalid delay: unknown unit \"${unit}\"`);\n    }\n\n    total += amount * multiplier;\n  }\n\n  return total;\n}\n"
+      },
+      "result": "Successfully wrote to src/parseDelay.ts",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "edit",
+      "arguments": {
+        "path": "src/parseDelay.ts",
+        "edits": [
+          {
+            "oldText": "const TOKEN_PATTERN = /^([1-9]\\d*)(ms|m|s)$/;",
+            "newText": "const TOKEN_PATTERN = /^([1-9]\\d*)([A-Za-z]+)$/;"
+          }
+        ]
+      },
+      "result": "Successfully replaced 1 block(s) in src/parseDelay.ts.",
+      "isError": false,
+      "durationMs": 2
+    },
+    {
+      "name": "read",
+      "arguments": {
+        "path": "src/parseDelay.ts",
+        "offset": null,
+        "limit": null
+      },
+      "result": "const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {\n  m: 60000,\n  s: 1000,\n  ms: 1,\n};\n\nconst TOKEN_PATTERN = /^([1-9]\\d*)([A-Za-z]+)$/;\n\n/**\n * Parses a whitespace-separated delay expression into milliseconds.\n * @example parseDelay(\"1m 30s\") // 90000\n */\nexport function parseDelay(input: string): number {\n  if (typeof input !== \"string\") {\n    throw new RangeError(\"Invalid delay: input must be a string\");\n  }\n\n  const trimmed = input.trim();\n  if (trimmed.length === 0) {\n    throw new RangeError(\"Invalid delay: input must not be empty\");\n  }\n\n  let total = 0;\n  for (const token of trimmed.split(/\\s+/)) {\n    const match = TOKEN_PATTERN.exec(token);\n    if (match === null) {\n      throw new RangeError(`Invalid delay: malformed token \"${token}\"`);\n    }\n\n    const amount = Number(match[1]);\n    const unit = match[2];\n    const multiplier = UNIT_MULTIPLIERS[unit];\n    if (multiplier === undefined) {\n      throw new RangeError(`Invalid delay: unknown unit \"${unit}\"`);\n    }\n\n    total += amount * multiplier;\n  }\n\n  return total;\n}\n",
+      "isError": false,
+      "durationMs": 1
+    },
+    {
+      "name": "edit",
+      "arguments": {
+        "path": "src/parseDelay.ts",
+        "edits": [
+          {
+            "oldText": "const UNIT_MULTIPLIERS: Readonly<Record<string, number>> = {",
+            "newText": "const UNIT_MULTIPLIERS: Readonly<Record<string, number | undefined>> = {"
+          }
+        ]
+      },
+      "result": "Successfully replaced 1 block(s) in src/parseDelay.ts.",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

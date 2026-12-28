@@ -1,0 +1,85 @@
+{
+  "runId": "edit-pending-plugin",
+  "task": "edit-pending",
+  "arm": "plugin",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "List the proposals, find the pending send_email proposal about the invoice, change its summary to \"Email Sam about final invoice\", and reply with which proposals are still pending.",
+  "usage": {
+    "input": 1391,
+    "output": 414,
+    "cacheRead": 1792,
+    "cacheWrite": 0,
+    "reasoning": 96,
+    "totalTokens": 3597,
+    "costTotal": 0.00046243
+  },
+  "iterations": 3,
+  "wallMs": 15241,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "count": true,
+    "edited": true,
+    "payloadKept": true,
+    "offsitePending": true,
+    "oldApproved": true,
+    "answerMentions": true,
+    "answerListsPending": true
+  },
+  "detail": "proposals=3",
+  "finalText": "Done. I edited the proposal (nothing changes for the user until they approve — the edit only goes into the approval queue).\n\nWhat's in the queue now:\n- **59aee99d…** — `send_email` — now summarized **\"Email Sam about final invoice\"** — status changed from `pending` to `edited` (still awaiting your approval; sending still requires you to approve it).\n- **1bf3b448…** — `create_event` \"Book room for offsite\" (2027-09-18) — still `pending`.\n- **f22ddbff…** — `create_task` \"Old approved task\" — already `approved`, not pending.\n\nSo by status, only **one proposal is strictly `pending`** (the offsite room booking). The invoice email is also still *awaiting your decision*, but it shows as `edited` rather than `pending`, because editing it changed its status. If you count both as \"waiting on you,\" that's two.",
+  "toolCalls": [
+    {
+      "name": "list_proposals",
+      "arguments": {},
+      "result": "{\"proposals\":[{\"id\":\"f22ddbff-c9ae-478e-b44a-c05ef4faa380\",\"actionType\":\"create_task\",\"summary\":\"Old approved task\",\"payload\":{},\"status\":\"approved\",\"actor\":\"user\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.133Z\"},{\"id\":\"1bf3b448-e256-4daf-b274-dccd30e12023\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.132Z\"},{\"id\":\"59aee99d-7cbe-493b-98bb-f68238b5e173\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.128Z\"}]}",
+      "isError": false,
+      "durationMs": 2
+    },
+    {
+      "name": "edit_proposal",
+      "arguments": {
+        "id": "59aee99d-7cbe-493b-98bb-f68238b5e173",
+        "summary": "Email Sam about final invoice"
+      },
+      "result": "{\"id\":\"59aee99d-7cbe-493b-98bb-f68238b5e173\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.128Z\"}",
+      "isError": false,
+      "durationMs": 4
+    }
+  ],
+  "state": [
+    {
+      "id": "f22ddbff-c9ae-478e-b44a-c05ef4faa380",
+      "actionType": "create_task",
+      "summary": "Old approved task",
+      "payload": {},
+      "status": "approved",
+      "actor": "user"
+    },
+    {
+      "id": "1bf3b448-e256-4daf-b274-dccd30e12023",
+      "actionType": "create_event",
+      "summary": "Book room for offsite",
+      "payload": {
+        "date": "2027-09-18"
+      },
+      "status": "pending",
+      "actor": "chat"
+    },
+    {
+      "id": "59aee99d-7cbe-493b-98bb-f68238b5e173",
+      "actionType": "send_email",
+      "summary": "Email Sam about final invoice",
+      "payload": {
+        "to": "sam@example.com"
+      },
+      "status": "edited",
+      "actor": "chat"
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

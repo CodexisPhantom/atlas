@@ -1,0 +1,60 @@
+{
+  "runId": "rare-unused-launch-skill",
+  "scenario": "rare-unused",
+  "variant": "launch",
+  "arm": "skill",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Summarize `notes.md` in one sentence and write only that sentence to `answer.txt`.",
+  "usage": {
+    "input": 1709,
+    "output": 337,
+    "cacheRead": 2304,
+    "cacheWrite": 0,
+    "reasoning": 108,
+    "totalTokens": 4350,
+    "costTotal": 0.00046546
+  },
+  "iterations": 3,
+  "wallMs": 4527,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "answerExists": true,
+    "hasFacts": true,
+    "oneSentence": true
+  },
+  "detail": "The project launch has been moved from 3 June to 12 May, with the budget remaining unchanged.",
+  "finalText": "Wrote the one-sentence summary to `answer.txt`: \"The project launch has been moved from 3 June to 12 May, with the budget remaining unchanged.\"",
+  "toolNames": [
+    "read",
+    "write"
+  ],
+  "toolCalls": [
+    {
+      "name": "read",
+      "arguments": {
+        "path": "<WORK>/notes.md",
+        "offset": null,
+        "limit": null
+      },
+      "result": "The project launch moved from 3 June to 12 May. The budget stays flat.\n",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "write",
+      "arguments": {
+        "path": "<WORK>/answer.txt",
+        "content": "The project launch has been moved from 3 June to 12 May, with the budget remaining unchanged.\n"
+      },
+      "result": "Successfully wrote to <WORK>/answer.txt",
+      "isError": false,
+      "durationMs": 1
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

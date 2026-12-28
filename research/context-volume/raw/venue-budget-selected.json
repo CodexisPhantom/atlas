@@ -1,0 +1,44 @@
+{
+  "runId": "venue-budget-selected",
+  "arm": "selected",
+  "task": "venue-budget",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "What venue, date, and per-person budget were confirmed for the team offsite?",
+  "messageCount": 6,
+  "selectedMessageIds": [
+    "th-001",
+    "th-020",
+    "th-021",
+    "th-027",
+    "th-039",
+    "th-052"
+  ],
+  "promptChars": 1567,
+  "promptSha256": "4319e2af3290cf6d4c366c609dd112a3878c3dd4c954395248c60323595ca816",
+  "prompt": "Question: What venue, date, and per-person budget were confirmed for the team offsite?\n\nThread:\n\n--- Message th-001 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-08-20T09:00:00.000Z\nSubject: Re: Offsite planning 2027\n\nKickoff for the team offsite. Please use this thread for venue ideas, dates, budget questions and travel notes.\n\n--- Message th-020 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-02T09:23:00.000Z\nSubject: Re: Offsite planning 2027\n\nThe final date and venue are confirmed: Kraftwerk Zürich, 18 September 2027, with a per-person budget of CHF 140.\n\n--- Message th-021 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-03T09:40:00.000Z\nSubject: Re: Offsite planning 2027\n\nGreat news on the venue. I updated the budget sheet to match the per-person cap.\n\n--- Message th-027 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-07T09:22:00.000Z\nSubject: Re: Offsite planning 2027\n\nOne open decision remains: the budget cap owner is Priya Nair. We still need to decide whether the cap includes travel or only the venue.\n\n--- Message th-039 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-15T09:46:00.000Z\nSubject: Re: Offsite planning 2027\n\nThe current per-person estimate still fits under the cap if we keep the shuttle to two trips and choose the standard lunch.\n\n--- Message th-052 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-24T09:27:00.000Z\nSubject: Re: Offsite planning 2027\n\nThanks everyone. I will post a short summary of the confirmed items and the remaining open decisions tomorrow.",
+  "usage": {
+    "input": 624,
+    "output": 100,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 65,
+    "totalTokens": 724,
+    "costTotal": 0.0001536
+  },
+  "iterations": 1,
+  "wallMs": 1525,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "venue": true,
+    "date": true,
+    "budget": true
+  },
+  "finalText": "The team offsite was confirmed for **Kraftwerk Zürich** on **18 September 2027**, with a per-person budget of **CHF 140**.",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

@@ -1,0 +1,351 @@
+{
+  "startedAt": "2026-12-28T10:37:01.080Z",
+  "finishedAt": "2026-12-28T10:37:53.053Z",
+  "conditions": {
+    "provider": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "thinking": "low",
+    "pi": "1.12.0",
+    "bun": "1.4.5",
+    "corpus": {
+      "file": "research/token-budget/mailbox.json",
+      "seed": 20261228,
+      "threads": 84,
+      "messages": 205,
+      "chars": 186548
+    },
+    "wide": "full mailbox text in the user prompt, no tools",
+    "targeted": "pi extension tools search_mail and read_message over packages/api searchMail and mail_messages",
+    "scoring": "deterministic keyword checks in research/token-budget/run.ts"
+  },
+  "preflight": [
+    {
+      "query": "Hotel Bellevue Lisbon",
+      "hits": 1
+    },
+    {
+      "query": "Nordwind Energie invoice",
+      "hits": 1
+    },
+    {
+      "query": "quarterly planning meeting projector",
+      "hits": 1
+    }
+  ],
+  "runs": [
+    {
+      "runId": "hotel-wide",
+      "arm": "wide",
+      "task": "hotel",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "What is the reservation code for the Hotel Bellevue stay in Lisbon, and which dates does the reservation cover?",
+      "promptChars": 124071,
+      "promptSha256": "c6397943d317350330cf65324e8d98bdae0aa0b723ff97bf7c3d870b22d2e089",
+      "usage": {
+        "input": 31047,
+        "output": 105,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 56,
+        "totalTokens": 31152,
+        "costTotal": 0.00472005
+      },
+      "iterations": 1,
+      "wallMs": 3204,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "code": true,
+        "dates": true
+      },
+      "finalText": "The Hotel Bellevue Lisbon reservation code is **BLV-4827**, and the stay covers **12 to 15 June 2027** (double room with breakfast included), per the booking confirmation in thread t-001.",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "hotel-targeted",
+      "arm": "targeted",
+      "task": "hotel",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "What is the reservation code for the Hotel Bellevue stay in Lisbon, and which dates does the reservation cover?",
+      "promptChars": 111,
+      "promptSha256": "8f70a008d7e4f12cab9a79e684811b637ae4f1b57616403298a501f3e6b45ed1",
+      "prompt": "What is the reservation code for the Hotel Bellevue stay in Lisbon, and which dates does the reservation cover?",
+      "usage": {
+        "input": 1278,
+        "output": 177,
+        "cacheRead": 1280,
+        "cacheWrite": 0,
+        "reasoning": 7,
+        "totalTokens": 2735,
+        "costTotal": 0.00030174
+      },
+      "iterations": 3,
+      "wallMs": 4054,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "code": true,
+        "dates": true
+      },
+      "finalText": "The reservation code is **BLV-4827**, and it covers **12–15 June 2027** (a double room with breakfast included).",
+      "toolCalls": [
+        {
+          "name": "search_mail",
+          "arguments": {
+            "query": "Hotel Bellevue Lisbon reservation"
+          },
+          "result": "threadId=t-001 messageId=m-001-01 subject=\"Hotel Bellevue Lisbon booking confirmation\" date=2026-08-03T10:05:00.000Z highlight=\"«reservation» at «Hotel» «Bellevue» «Lisbon» is confirmed under «reservation» code\"",
+          "isError": false,
+          "durationMs": 10
+        },
+        {
+          "name": "search_mail",
+          "arguments": {
+            "query": "Bellevue Lisbon"
+          },
+          "result": "threadId=t-001 messageId=m-001-01 subject=\"Hotel Bellevue Lisbon booking confirmation\" date=2026-08-03T10:05:00.000Z highlight=\"«Bellevue» «Lisbon» is confirmed under reservation code BLV-4827. The stay\"",
+          "isError": false,
+          "durationMs": 13
+        },
+        {
+          "name": "read_message",
+          "arguments": {
+            "threadId": "t-001",
+            "messageId": "m-001-01"
+          },
+          "result": "{\"id\":\"m-001-01\",\"threadId\":\"t-001\",\"subject\":\"Hotel Bellevue Lisbon booking confirmation\",\"from\":[{\"name\":\"Hotel Bellevue Lisbon\",\"address\":\"reservations@bellevue-lisbon.example\"}],\"to\":[{\"name\":\"Ada Moreau\",\"address\":\"ada@example.com\"}],\"date\":\"2026-08-03T10:05:00.000Z\",\"bodyText\":\"Dear Ada, your reservation at Hotel Bellevue Lisbon is confirmed under reservation code BLV-4827. The stay covers 12 to 15 June 2027 in a double room with breakfast included. Check-in starts at 15:00 and the hotel holds the room until 18:00 on the arrival day. Please reply if you need an airport transfer or a late checkout.\"}",
+          "isError": false,
+          "durationMs": 3
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "invoice-wide",
+      "arm": "wide",
+      "task": "invoice",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "Which Nordwind Energie invoice is unpaid, and what amount is due?",
+      "promptChars": 124025,
+      "promptSha256": "3ece4a5b138f3b116e435a69064b92627a9e60fe3a82ff0910d30c94e109207c",
+      "usage": {
+        "input": 31038,
+        "output": 102,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 65,
+        "totalTokens": 31140,
+        "costTotal": 0.0047169
+      },
+      "iterations": 1,
+      "wallMs": 7415,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "invoice": true,
+        "amount": true
+      },
+      "finalText": "The unpaid Nordwind Energie invoice is **NW-2027-0312**, with **419.60 EUR** due (payment deadline: 30 April 2027).",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "invoice-targeted",
+      "arm": "targeted",
+      "task": "invoice",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "Which Nordwind Energie invoice is unpaid, and what amount is due?",
+      "promptChars": 65,
+      "promptSha256": "461608b52490d621fe20238d4e8a5e1e988f6f6a6fa10bba6f322bb93d04047c",
+      "prompt": "Which Nordwind Energie invoice is unpaid, and what amount is due?",
+      "usage": {
+        "input": 1175,
+        "output": 249,
+        "cacheRead": 1280,
+        "cacheWrite": 0,
+        "reasoning": 27,
+        "totalTokens": 2704,
+        "costTotal": 0.00032949
+      },
+      "iterations": 3,
+      "wallMs": 7283,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "invoice": true,
+        "amount": true
+      },
+      "finalText": "**Invoice NW-2027-0312** is unpaid, with a balance of **419.60 EUR** due by **30 April 2027**.\n\nPer Nordwind Energie's reminder of 5 August 2026 (billing@nordwind-energie.example), the message also notes you can ignore it if you've already initiated the bank transfer.",
+      "toolCalls": [
+        {
+          "name": "search_mail",
+          "arguments": {
+            "query": "Nordwind Energie invoice"
+          },
+          "result": "threadId=t-002 messageId=m-002-01 subject=\"Nordwind Energie invoice reminder\" date=2026-08-05T14:20:00.000Z highlight=\"Hello Ada, our records show that «invoice» NW-2027-0312\"",
+          "isError": false,
+          "durationMs": 7
+        },
+        {
+          "name": "search_mail",
+          "arguments": {
+            "query": "Nordwind Energie unpaid"
+          },
+          "result": "threadId=t-002 messageId=m-002-01 subject=\"Nordwind Energie invoice reminder\" date=2026-08-05T14:20:00.000Z highlight=\"Hello Ada, our records show that invoice NW-2027-0312\"",
+          "isError": false,
+          "durationMs": 7
+        },
+        {
+          "name": "read_message",
+          "arguments": {
+            "threadId": "t-002",
+            "messageId": "m-002-01"
+          },
+          "result": "{\"id\":\"m-002-01\",\"threadId\":\"t-002\",\"subject\":\"Nordwind Energie invoice reminder\",\"from\":[{\"name\":\"Nordwind Energie\",\"address\":\"billing@nordwind-energie.example\"}],\"to\":[{\"name\":\"Ada Moreau\",\"address\":\"ada@example.com\"}],\"date\":\"2026-08-05T14:20:00.000Z\",\"bodyText\":\"Hello Ada, our records show that invoice NW-2027-0312 remains unpaid. The unpaid balance is 419.60 EUR and the payment deadline is 30 April 2027. If you already initiated the bank transfer, you can ignore this reminder. For questions about the meter reading, reply to this message.\"}",
+          "isError": false,
+          "durationMs": 3
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "meeting-wide",
+      "arm": "wide",
+      "task": "meeting",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "What time does the quarterly planning meeting start on 14 March 2027, and who is bringing the projector?",
+      "promptChars": 124064,
+      "promptSha256": "12f1affbd04db9d6034fe882bceae97c5ac0a72e6f0da490cfeafcd1c3ff89f6",
+      "usage": {
+        "input": 31047,
+        "output": 136,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 104,
+        "totalTokens": 31183,
+        "costTotal": 0.00473865
+      },
+      "iterations": 1,
+      "wallMs": 8008,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "time": true,
+        "person": true
+      },
+      "finalText": "The quarterly planning meeting starts at **09:30** on **14 March 2027**, and **Mira Chen** is bringing the projector.",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "meeting-targeted",
+      "arm": "targeted",
+      "task": "meeting",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "What time does the quarterly planning meeting start on 14 March 2027, and who is bringing the projector?",
+      "promptChars": 104,
+      "promptSha256": "0352fddb30c02c9d623d6fb04c2ad10a15a2ef01358d20d822f8861e6a441a7c",
+      "prompt": "What time does the quarterly planning meeting start on 14 March 2027, and who is bringing the projector?",
+      "usage": {
+        "input": 1336,
+        "output": 225,
+        "cacheRead": 1280,
+        "cacheWrite": 0,
+        "reasoning": 4,
+        "totalTokens": 2841,
+        "costTotal": 0.00033924
+      },
+      "iterations": 3,
+      "wallMs": 6310,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "time": true,
+        "person": true
+      },
+      "finalText": "It starts at **09:30 on 14 March 2027**, in room B204. **Mira Chen** is bringing the projector (and the spare HDMI cable).\n\nSource: \"Quarterly planning meeting logistics\" from Mira Chen, 7 Aug 2026. Agenda items should be added to the shared note before Friday noon.",
+      "toolCalls": [
+        {
+          "name": "search_mail",
+          "arguments": {
+            "query": "quarterly planning meeting 14 March 2027"
+          },
+          "result": "threadId=t-003 messageId=m-003-01 subject=\"Quarterly planning meeting logistics\" date=2026-08-07T08:45:00.000Z highlight=\"«quarterly» «planning» «meeting» starts at 09:30 on «14» «March» «2027»\"",
+          "isError": false,
+          "durationMs": 7
+        },
+        {
+          "name": "search_mail",
+          "arguments": {
+            "query": "projector"
+          },
+          "result": "threadId=t-006 messageId=m-006-01 subject=\"Projector quote\" date=2026-08-10T11:30:00.000Z highlight=\"«projector» and a replacement lamp. We have not ordered anything\"\nthreadId=t-003 messageId=m-003-01 subject=\"Quarterly planning meeting logistics\" date=2026-08-07T08:45:00.000Z highlight=\"«projector» and the spare HDMI cable. Please add any agenda\"",
+          "isError": false,
+          "durationMs": 9
+        },
+        {
+          "name": "read_message",
+          "arguments": {
+            "threadId": "t-003",
+            "messageId": "m-003-01"
+          },
+          "result": "{\"id\":\"m-003-01\",\"threadId\":\"t-003\",\"subject\":\"Quarterly planning meeting logistics\",\"from\":[{\"name\":\"Mira Chen\",\"address\":\"mira.chen@example.com\"}],\"to\":[{\"name\":\"Ada Moreau\",\"address\":\"ada@example.com\"},{\"name\":\"Priya Nair\",\"address\":\"priya.nair@example.com\"}],\"date\":\"2026-08-07T08:45:00.000Z\",\"bodyText\":\"The quarterly planning meeting starts at 09:30 on 14 March 2027 in room B204. Mira Chen will bring the projector and the spare HDMI cable. Please add any agenda items to the shared note before Friday noon.\"}",
+          "isError": false,
+          "durationMs": 3
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    }
+  ],
+  "summary": [
+    {
+      "arm": "wide",
+      "runs": 3,
+      "meanTokens": 31158,
+      "meanInput": 31044,
+      "meanCacheRead": 0,
+      "meanIterations": 1,
+      "meanWallMs": 6209,
+      "successRate": 100,
+      "meanRubric": 5,
+      "totalRetries": 0
+    },
+    {
+      "arm": "targeted",
+      "runs": 3,
+      "meanTokens": 2760,
+      "meanInput": 1263,
+      "meanCacheRead": 1280,
+      "meanIterations": 3,
+      "meanWallMs": 5882,
+      "successRate": 100,
+      "meanRubric": 5,
+      "totalRetries": 0
+    }
+  ]
+}

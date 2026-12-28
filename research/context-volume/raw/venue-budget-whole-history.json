@@ -1,0 +1,35 @@
+{
+  "runId": "venue-budget-whole-history",
+  "arm": "whole-history",
+  "task": "venue-budget",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "question": "What venue, date, and per-person budget were confirmed for the team offsite?",
+  "messageCount": 52,
+  "promptChars": 12499,
+  "promptSha256": "4de17459573c06ae0e63d1469cf7d8f170c0326e7fea9801a1caadeb8d6c395c",
+  "usage": {
+    "input": 3959,
+    "output": 78,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 47,
+    "totalTokens": 4037,
+    "costTotal": 0.00064065
+  },
+  "iterations": 1,
+  "wallMs": 1946,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "venue": true,
+    "date": true,
+    "budget": true
+  },
+  "finalText": "Kraftwerk Zürich, 18 September 2027, with a per-person budget of CHF 140 (confirmed in message th-020).",
+  "toolCalls": [],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

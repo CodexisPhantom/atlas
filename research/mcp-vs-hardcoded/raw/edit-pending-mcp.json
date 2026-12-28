@@ -1,0 +1,95 @@
+{
+  "runId": "edit-pending-mcp",
+  "task": "edit-pending",
+  "arm": "mcp",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "List the proposals, find the pending send_email proposal about the invoice, change its summary to \"Email Sam about final invoice\", and reply with which proposals are still pending.",
+  "usage": {
+    "input": 2108,
+    "output": 469,
+    "cacheRead": 3072,
+    "cacheWrite": 0,
+    "reasoning": 114,
+    "totalTokens": 5649,
+    "costTotal": 0.00060682
+  },
+  "iterations": 4,
+  "wallMs": 9000,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "count": true,
+    "edited": true,
+    "payloadKept": true,
+    "offsitePending": true,
+    "oldApproved": true,
+    "answerMentions": true,
+    "answerListsPending": true
+  },
+  "detail": "proposals=3",
+  "finalText": "I edited the proposal — it's still waiting on your approval.\n\n**What I changed:** `ae643a4c…` (send_email, to sam@example.com) summary is now \"Email Sam about final invoice\". Its status is `edited`, since editing a pending proposal moves it to that state — nothing has been sent, and you still need to approve it in the queue.\n\n**Still awaiting your decision:**\n- `f0a0f705…` — create_event, \"Book room for offsite\" (date 2027-09-18) — **pending**\n- `ae643a4c…` — send_email, \"Email Sam about final invoice\" — **edited**, awaiting approval\n\nThe only other item, `b918c1f4…` (\"Old approved task\"), is already approved, so it's not pending.",
+  "toolCalls": [
+    {
+      "name": "mcp__atlas__list_proposals",
+      "arguments": {},
+      "result": "{\"proposals\":[{\"id\":\"b918c1f4-87ab-4d6a-9dcf-1a11213790a3\",\"actionType\":\"create_task\",\"summary\":\"Old approved task\",\"payload\":{},\"status\":\"approved\",\"actor\":\"user\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.316Z\"},{\"id\":\"f0a0f705-3ff3-4bb9-8cfa-3ee0a3efed72\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.315Z\"},{\"id\":\"ae643a4c-1f2d-4eaa-9c04-7897262273fa\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.313Z\"}]}",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "mcp__atlas__edit_proposal",
+      "arguments": {
+        "id": "ae643a4c-1f2d-4eaa-9c04-7897262273fa",
+        "summary": "Email Sam about final invoice",
+        "payload": {
+          "to": "sam@example.com"
+        }
+      },
+      "result": "{\"id\":\"ae643a4c-1f2d-4eaa-9c04-7897262273fa\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.313Z\"}",
+      "isError": false,
+      "durationMs": 4
+    },
+    {
+      "name": "mcp__atlas__list_proposals",
+      "arguments": {},
+      "result": "{\"proposals\":[{\"id\":\"b918c1f4-87ab-4d6a-9dcf-1a11213790a3\",\"actionType\":\"create_task\",\"summary\":\"Old approved task\",\"payload\":{},\"status\":\"approved\",\"actor\":\"user\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.316Z\"},{\"id\":\"f0a0f705-3ff3-4bb9-8cfa-3ee0a3efed72\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.315Z\"},{\"id\":\"ae643a4c-1f2d-4eaa-9c04-7897262273fa\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.313Z\"}]}",
+      "isError": false,
+      "durationMs": 2
+    }
+  ],
+  "state": [
+    {
+      "id": "b918c1f4-87ab-4d6a-9dcf-1a11213790a3",
+      "actionType": "create_task",
+      "summary": "Old approved task",
+      "payload": {},
+      "status": "approved",
+      "actor": "user"
+    },
+    {
+      "id": "f0a0f705-3ff3-4bb9-8cfa-3ee0a3efed72",
+      "actionType": "create_event",
+      "summary": "Book room for offsite",
+      "payload": {
+        "date": "2027-09-18"
+      },
+      "status": "pending",
+      "actor": "chat"
+    },
+    {
+      "id": "ae643a4c-1f2d-4eaa-9c04-7897262273fa",
+      "actionType": "send_email",
+      "summary": "Email Sam about final invoice",
+      "payload": {
+        "to": "sam@example.com"
+      },
+      "status": "edited",
+      "actor": "chat"
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

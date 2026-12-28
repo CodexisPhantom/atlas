@@ -1,0 +1,103 @@
+{
+  "runId": "create-two-mcp",
+  "task": "create-two",
+  "arm": "mcp",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Create two pending proposals: one send_email with summary \"Send Q3 report to Lee\" and payload {\"to\":\"lee@example.com\"}; one create_task with summary \"Prepare demo\" and payload {\"due\":\"2027-01-15\"}. Then read both proposals back and reply with both summaries and their statuses.",
+  "usage": {
+    "input": 1639,
+    "output": 502,
+    "cacheRead": 2048,
+    "cacheWrite": 0,
+    "reasoning": 31,
+    "totalTokens": 4189,
+    "costTotal": 0.00055319
+  },
+  "iterations": 3,
+  "wallMs": 8137,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "count": true,
+    "sendFields": true,
+    "taskFields": true,
+    "statuses": true,
+    "answerSummaries": true,
+    "answerStatus": true
+  },
+  "detail": "proposals=2",
+  "finalText": "Both proposals are created and waiting in your approval queue — nothing has been sent or scheduled yet; they'll only act once you approve them.\n\n| Summary | Action | Status |\n|---|---|---|\n| Send Q3 report to Lee | send_email | pending |\n| Prepare demo | create_task | pending |\n\nDetails as read back:\n- **Send Q3 report to Lee** (`6b301054-5f8f-4c60-b923-4c2159554c58`) — payload `{\"to\": \"lee@example.com\"}`, status **pending**\n- **Prepare demo** (`f07f28d3-2ced-4a1d-8316-6e0034e8dd52`) — payload `{\"due\": \"2027-01-15\"}`, status **pending**",
+  "toolCalls": [
+    {
+      "name": "mcp__atlas__create_proposal",
+      "arguments": {
+        "actionType": "send_email",
+        "summary": "Send Q3 report to Lee",
+        "payload": {
+          "to": "lee@example.com"
+        }
+      },
+      "result": "{\"id\":\"6b301054-5f8f-4c60-b923-4c2159554c58\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.393Z\"}",
+      "isError": false,
+      "durationMs": 5
+    },
+    {
+      "name": "mcp__atlas__create_proposal",
+      "arguments": {
+        "actionType": "create_task",
+        "summary": "Prepare demo",
+        "payload": {
+          "due": "2027-01-15"
+        }
+      },
+      "result": "{\"id\":\"f07f28d3-2ced-4a1d-8316-6e0034e8dd52\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.398Z\"}",
+      "isError": false,
+      "durationMs": 8
+    },
+    {
+      "name": "mcp__atlas__get_proposal",
+      "arguments": {
+        "id": "6b301054-5f8f-4c60-b923-4c2159554c58"
+      },
+      "result": "{\"id\":\"6b301054-5f8f-4c60-b923-4c2159554c58\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.393Z\"}",
+      "isError": false,
+      "durationMs": 3
+    },
+    {
+      "name": "mcp__atlas__get_proposal",
+      "arguments": {
+        "id": "f07f28d3-2ced-4a1d-8316-6e0034e8dd52"
+      },
+      "result": "{\"id\":\"f07f28d3-2ced-4a1d-8316-6e0034e8dd52\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.398Z\"}",
+      "isError": false,
+      "durationMs": 4
+    }
+  ],
+  "state": [
+    {
+      "id": "f07f28d3-2ced-4a1d-8316-6e0034e8dd52",
+      "actionType": "create_task",
+      "summary": "Prepare demo",
+      "payload": {
+        "due": "2027-01-15"
+      },
+      "status": "pending",
+      "actor": "chat"
+    },
+    {
+      "id": "6b301054-5f8f-4c60-b923-4c2159554c58",
+      "actionType": "send_email",
+      "summary": "Send Q3 report to Lee",
+      "payload": {
+        "to": "lee@example.com"
+      },
+      "status": "pending",
+      "actor": "chat"
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}

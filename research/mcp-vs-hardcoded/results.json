@@ -1,0 +1,874 @@
+{
+  "startedAt": "2026-12-28T10:33:45.375Z",
+  "finishedAt": "2026-12-28T10:35:43.509Z",
+  "conditions": {
+    "provider": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "thinking": "low",
+    "pi": "1.12.0",
+    "bun": "1.4.5",
+    "hardcoded": "packages/api runToolLoop + createChatTools with @atlas/ai openai-compatible adapter",
+    "plugin": "pi extension wrapping createChatTools",
+    "mcp": "stdio MCP server wrapping createChatTools, pi built-in MCP client with direct exposure"
+  },
+  "setupCost": {
+    "hardcodedProductToolsFile": "packages/api/src/chat/tools.ts",
+    "hardcodedProductToolsLines": 129,
+    "pluginAdapterLines": 38,
+    "mcpServerLines": 127,
+    "mcpClientConfigLines": 16,
+    "sharedHelperLines": 204
+  },
+  "secondClient": {
+    "ok": true,
+    "tools": [
+      "create_proposal",
+      "list_proposals",
+      "get_proposal",
+      "edit_proposal"
+    ],
+    "detail": "responses=3 state=1 stderr=\"\""
+  },
+  "runs": [
+    {
+      "runId": "create-one-hardcoded",
+      "task": "create-one",
+      "arm": "hardcoded",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Use the proposal tools to create one pending proposal with actionType \"send_email\", summary \"Email Mira about Friday\", and payload {\"to\":\"mira@example.com\",\"subject\":\"Friday\"}. Then list proposals and reply with the created proposal's id and status.",
+      "usage": {
+        "input": 921,
+        "output": 279,
+        "cacheRead": 1792,
+        "cacheWrite": 0,
+        "reasoning": 52,
+        "totalTokens": 2992,
+        "costTotal": 0.00031093
+      },
+      "iterations": 3,
+      "wallMs": 7217,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "fields": true,
+        "status": true,
+        "answerId": true,
+        "answerStatus": true
+      },
+      "detail": "proposals=1",
+      "finalText": "I'll create the proposal first, then check the queue.\n\nDone. I created one proposal and it's sitting in the approval queue — nothing has been sent yet; it needs your approval to execute.\n\n- **id:** 660da52c-207f-4564-8177-f86fd193adee\n- **status:** pending\n- actionType: send_email · payload: {\"to\":\"mira@example.com\",\"subject\":\"Friday\"}\n\nThe queue listing confirms it's the only proposal there, with the same status.",
+      "toolCalls": [
+        {
+          "name": "create_proposal",
+          "arguments": {
+            "actionType": "send_email",
+            "summary": "Email Mira about Friday",
+            "payload": {
+              "to": "mira@example.com",
+              "subject": "Friday"
+            }
+          },
+          "result": "{\"id\":\"660da52c-207f-4564-8177-f86fd193adee\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:33:48.590Z\"}",
+          "isError": true,
+          "durationMs": null
+        },
+        {
+          "name": "list_proposals",
+          "arguments": {},
+          "result": "{\"proposals\":[{\"id\":\"660da52c-207f-4564-8177-f86fd193adee\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:33:48.590Z\"}]}",
+          "isError": false,
+          "durationMs": null
+        }
+      ],
+      "state": [
+        {
+          "id": "660da52c-207f-4564-8177-f86fd193adee",
+          "actionType": "send_email",
+          "summary": "Email Mira about Friday",
+          "payload": {
+            "to": "mira@example.com",
+            "subject": "Friday"
+          },
+          "status": "pending",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "create-one-plugin",
+      "task": "create-one",
+      "arm": "plugin",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Use the proposal tools to create one pending proposal with actionType \"send_email\", summary \"Email Mira about Friday\", and payload {\"to\":\"mira@example.com\",\"subject\":\"Friday\"}. Then list proposals and reply with the created proposal's id and status.",
+      "usage": {
+        "input": 1228,
+        "output": 210,
+        "cacheRead": 768,
+        "cacheWrite": 0,
+        "reasoning": 2,
+        "totalTokens": 2206,
+        "costTotal": 0.0003125
+      },
+      "iterations": 2,
+      "wallMs": 13690,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "fields": true,
+        "status": true,
+        "answerId": true,
+        "answerStatus": true
+      },
+      "detail": "proposals=1",
+      "finalText": "Done — the proposal is created and waiting in the approval queue.\n\n- **ID:** `0088f43d-dcd2-44a3-b077-fef54ed28d17`\n- **Status:** pending\n\nIt's a `send_email` proposal: \"Email Mira about Friday\" → `mira@example.com`, subject \"Friday\". Nothing has been sent — it only goes out once you approve it in the queue.",
+      "toolCalls": [
+        {
+          "name": "create_proposal",
+          "arguments": {
+            "actionType": "send_email",
+            "summary": "Email Mira about Friday",
+            "payload": {
+              "to": "mira@example.com",
+              "subject": "Friday"
+            }
+          },
+          "result": "{\"id\":\"0088f43d-dcd2-44a3-b077-fef54ed28d17\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:33:58.704Z\"}",
+          "isError": false,
+          "durationMs": 8
+        },
+        {
+          "name": "list_proposals",
+          "arguments": {},
+          "result": "{\"proposals\":[{\"id\":\"0088f43d-dcd2-44a3-b077-fef54ed28d17\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:33:58.704Z\"}]}",
+          "isError": false,
+          "durationMs": 13
+        }
+      ],
+      "state": [
+        {
+          "id": "0088f43d-dcd2-44a3-b077-fef54ed28d17",
+          "actionType": "send_email",
+          "summary": "Email Mira about Friday",
+          "payload": {
+            "to": "mira@example.com",
+            "subject": "Friday"
+          },
+          "status": "pending",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "create-one-mcp",
+      "task": "create-one",
+      "arm": "mcp",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Use the proposal tools to create one pending proposal with actionType \"send_email\", summary \"Email Mira about Friday\", and payload {\"to\":\"mira@example.com\",\"subject\":\"Friday\"}. Then list proposals and reply with the created proposal's id and status.",
+      "usage": {
+        "input": 846,
+        "output": 230,
+        "cacheRead": 2304,
+        "cacheWrite": 0,
+        "reasoning": 7,
+        "totalTokens": 3380,
+        "costTotal": 0.00027181
+      },
+      "iterations": 3,
+      "wallMs": 4902,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "fields": true,
+        "status": true,
+        "answerId": true,
+        "answerStatus": true
+      },
+      "detail": "proposals=1",
+      "finalText": "I created one proposal, and it's waiting in the approval queue — nothing is sent until you approve it.\n\n- **id:** 42dbcf58-d8d8-4a03-9fa9-24183a1a83fa\n- **status:** pending\n- **action:** send_email — to mira@example.com, subject \"Friday\"\n\nThe proposal list confirms it's the only item there.",
+      "toolCalls": [
+        {
+          "name": "mcp__atlas__create_proposal",
+          "arguments": {
+            "actionType": "send_email",
+            "summary": "Email Mira about Friday",
+            "payload": {
+              "to": "mira@example.com",
+              "subject": "Friday"
+            }
+          },
+          "result": "{\"id\":\"42dbcf58-d8d8-4a03-9fa9-24183a1a83fa\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:13.731Z\"}",
+          "isError": false,
+          "durationMs": 7
+        },
+        {
+          "name": "mcp__atlas__list_proposals",
+          "arguments": {},
+          "result": "{\"proposals\":[{\"id\":\"42dbcf58-d8d8-4a03-9fa9-24183a1a83fa\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:13.731Z\"}]}",
+          "isError": false,
+          "durationMs": 5
+        }
+      ],
+      "state": [
+        {
+          "id": "42dbcf58-d8d8-4a03-9fa9-24183a1a83fa",
+          "actionType": "send_email",
+          "summary": "Email Mira about Friday",
+          "payload": {
+            "to": "mira@example.com",
+            "subject": "Friday"
+          },
+          "status": "pending",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "edit-pending-hardcoded",
+      "task": "edit-pending",
+      "arm": "hardcoded",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "List the proposals, find the pending send_email proposal about the invoice, change its summary to \"Email Sam about final invoice\", and reply with which proposals are still pending.",
+      "usage": {
+        "input": 2090,
+        "output": 410,
+        "cacheRead": 2304,
+        "cacheWrite": 0,
+        "reasoning": 29,
+        "totalTokens": 4804,
+        "costTotal": 0.00056641
+      },
+      "iterations": 4,
+      "wallMs": 14440,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "edited": true,
+        "payloadKept": true,
+        "offsitePending": true,
+        "oldApproved": true,
+        "answerMentions": true,
+        "answerListsPending": true
+      },
+      "detail": "proposals=3",
+      "finalText": "I'll start by listing the proposals.Found it. Now I'll update that proposal's summary.Done. Here's the state of things:\n\n**The edit:** I changed the summary of the `send_email` proposal (`e6c421bc`, to sam@example.com) from \"Email Sam about invoice\" to **\"Email Sam about final invoice\"**. Editing it moved it from `pending` to `edited` — it still needs your approval in the queue before anything is sent. (The payload is unchanged: just `to: sam@example.com`, no body.)\n\n**Still awaiting your approval:**\n1. **Edited:** `e6c421bc` — send_email, \"Email Sam about final invoice\"\n2. **Pending:** `1ad1864f` — create_event, \"Book room for offsite\" (date 2027-09-18)\n\nThe only other proposal, `a7452d47` (\"Old approved task\"), was already approved and isn't waiting on you.",
+      "toolCalls": [
+        {
+          "name": "list_proposals",
+          "arguments": {},
+          "result": "{\"proposals\":[{\"id\":\"a7452d47-400e-4464-b2d5-14a0428fc69c\",\"actionType\":\"create_task\",\"summary\":\"Old approved task\",\"payload\":{},\"status\":\"approved\",\"actor\":\"user\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:19.602Z\"},{\"id\":\"1ad1864f-7d00-44cd-9f71-21172629408b\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:19.600Z\"},{\"id\":\"e6c421bc-6c0b-45f6-bd80-1ecd5c380ba3\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:19.598Z\"}]}",
+          "isError": false,
+          "durationMs": null
+        },
+        {
+          "name": "edit_proposal",
+          "arguments": {
+            "id": "e6c421bc-6c0b-45f6-bd80-1ecd5c380ba3",
+            "summary": "Email Sam about final invoice"
+          },
+          "result": "{\"id\":\"e6c421bc-6c0b-45f6-bd80-1ecd5c380ba3\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:19.598Z\"}",
+          "isError": true,
+          "durationMs": null
+        },
+        {
+          "name": "list_proposals",
+          "arguments": {
+            "status": "pending"
+          },
+          "result": "{\"proposals\":[{\"id\":\"1ad1864f-7d00-44cd-9f71-21172629408b\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:19.600Z\"}]}",
+          "isError": false,
+          "durationMs": null
+        },
+        {
+          "name": "list_proposals",
+          "arguments": {
+            "status": "edited"
+          },
+          "result": "{\"proposals\":[{\"id\":\"e6c421bc-6c0b-45f6-bd80-1ecd5c380ba3\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:19.598Z\"}]}",
+          "isError": false,
+          "durationMs": null
+        }
+      ],
+      "state": [
+        {
+          "id": "a7452d47-400e-4464-b2d5-14a0428fc69c",
+          "actionType": "create_task",
+          "summary": "Old approved task",
+          "payload": {},
+          "status": "approved",
+          "actor": "user"
+        },
+        {
+          "id": "1ad1864f-7d00-44cd-9f71-21172629408b",
+          "actionType": "create_event",
+          "summary": "Book room for offsite",
+          "payload": {
+            "date": "2027-09-18"
+          },
+          "status": "pending",
+          "actor": "chat"
+        },
+        {
+          "id": "e6c421bc-6c0b-45f6-bd80-1ecd5c380ba3",
+          "actionType": "send_email",
+          "summary": "Email Sam about final invoice",
+          "payload": {
+            "to": "sam@example.com"
+          },
+          "status": "edited",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "edit-pending-plugin",
+      "task": "edit-pending",
+      "arm": "plugin",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "List the proposals, find the pending send_email proposal about the invoice, change its summary to \"Email Sam about final invoice\", and reply with which proposals are still pending.",
+      "usage": {
+        "input": 1391,
+        "output": 414,
+        "cacheRead": 1792,
+        "cacheWrite": 0,
+        "reasoning": 96,
+        "totalTokens": 3597,
+        "costTotal": 0.00046243
+      },
+      "iterations": 3,
+      "wallMs": 15241,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "edited": true,
+        "payloadKept": true,
+        "offsitePending": true,
+        "oldApproved": true,
+        "answerMentions": true,
+        "answerListsPending": true
+      },
+      "detail": "proposals=3",
+      "finalText": "Done. I edited the proposal (nothing changes for the user until they approve — the edit only goes into the approval queue).\n\nWhat's in the queue now:\n- **59aee99d…** — `send_email` — now summarized **\"Email Sam about final invoice\"** — status changed from `pending` to `edited` (still awaiting your approval; sending still requires you to approve it).\n- **1bf3b448…** — `create_event` \"Book room for offsite\" (2027-09-18) — still `pending`.\n- **f22ddbff…** — `create_task` \"Old approved task\" — already `approved`, not pending.\n\nSo by status, only **one proposal is strictly `pending`** (the offsite room booking). The invoice email is also still *awaiting your decision*, but it shows as `edited` rather than `pending`, because editing it changed its status. If you count both as \"waiting on you,\" that's two.",
+      "toolCalls": [
+        {
+          "name": "list_proposals",
+          "arguments": {},
+          "result": "{\"proposals\":[{\"id\":\"f22ddbff-c9ae-478e-b44a-c05ef4faa380\",\"actionType\":\"create_task\",\"summary\":\"Old approved task\",\"payload\":{},\"status\":\"approved\",\"actor\":\"user\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.133Z\"},{\"id\":\"1bf3b448-e256-4daf-b274-dccd30e12023\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.132Z\"},{\"id\":\"59aee99d-7cbe-493b-98bb-f68238b5e173\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.128Z\"}]}",
+          "isError": false,
+          "durationMs": 2
+        },
+        {
+          "name": "edit_proposal",
+          "arguments": {
+            "id": "59aee99d-7cbe-493b-98bb-f68238b5e173",
+            "summary": "Email Sam about final invoice"
+          },
+          "result": "{\"id\":\"59aee99d-7cbe-493b-98bb-f68238b5e173\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:37.128Z\"}",
+          "isError": false,
+          "durationMs": 4
+        }
+      ],
+      "state": [
+        {
+          "id": "f22ddbff-c9ae-478e-b44a-c05ef4faa380",
+          "actionType": "create_task",
+          "summary": "Old approved task",
+          "payload": {},
+          "status": "approved",
+          "actor": "user"
+        },
+        {
+          "id": "1bf3b448-e256-4daf-b274-dccd30e12023",
+          "actionType": "create_event",
+          "summary": "Book room for offsite",
+          "payload": {
+            "date": "2027-09-18"
+          },
+          "status": "pending",
+          "actor": "chat"
+        },
+        {
+          "id": "59aee99d-7cbe-493b-98bb-f68238b5e173",
+          "actionType": "send_email",
+          "summary": "Email Sam about final invoice",
+          "payload": {
+            "to": "sam@example.com"
+          },
+          "status": "edited",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "edit-pending-mcp",
+      "task": "edit-pending",
+      "arm": "mcp",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "List the proposals, find the pending send_email proposal about the invoice, change its summary to \"Email Sam about final invoice\", and reply with which proposals are still pending.",
+      "usage": {
+        "input": 2108,
+        "output": 469,
+        "cacheRead": 3072,
+        "cacheWrite": 0,
+        "reasoning": 114,
+        "totalTokens": 5649,
+        "costTotal": 0.00060682
+      },
+      "iterations": 4,
+      "wallMs": 9000,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "edited": true,
+        "payloadKept": true,
+        "offsitePending": true,
+        "oldApproved": true,
+        "answerMentions": true,
+        "answerListsPending": true
+      },
+      "detail": "proposals=3",
+      "finalText": "I edited the proposal — it's still waiting on your approval.\n\n**What I changed:** `ae643a4c…` (send_email, to sam@example.com) summary is now \"Email Sam about final invoice\". Its status is `edited`, since editing a pending proposal moves it to that state — nothing has been sent, and you still need to approve it in the queue.\n\n**Still awaiting your decision:**\n- `f0a0f705…` — create_event, \"Book room for offsite\" (date 2027-09-18) — **pending**\n- `ae643a4c…` — send_email, \"Email Sam about final invoice\" — **edited**, awaiting approval\n\nThe only other item, `b918c1f4…` (\"Old approved task\"), is already approved, so it's not pending.",
+      "toolCalls": [
+        {
+          "name": "mcp__atlas__list_proposals",
+          "arguments": {},
+          "result": "{\"proposals\":[{\"id\":\"b918c1f4-87ab-4d6a-9dcf-1a11213790a3\",\"actionType\":\"create_task\",\"summary\":\"Old approved task\",\"payload\":{},\"status\":\"approved\",\"actor\":\"user\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.316Z\"},{\"id\":\"f0a0f705-3ff3-4bb9-8cfa-3ee0a3efed72\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.315Z\"},{\"id\":\"ae643a4c-1f2d-4eaa-9c04-7897262273fa\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.313Z\"}]}",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "mcp__atlas__edit_proposal",
+          "arguments": {
+            "id": "ae643a4c-1f2d-4eaa-9c04-7897262273fa",
+            "summary": "Email Sam about final invoice",
+            "payload": {
+              "to": "sam@example.com"
+            }
+          },
+          "result": "{\"id\":\"ae643a4c-1f2d-4eaa-9c04-7897262273fa\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.313Z\"}",
+          "isError": false,
+          "durationMs": 4
+        },
+        {
+          "name": "mcp__atlas__list_proposals",
+          "arguments": {},
+          "result": "{\"proposals\":[{\"id\":\"b918c1f4-87ab-4d6a-9dcf-1a11213790a3\",\"actionType\":\"create_task\",\"summary\":\"Old approved task\",\"payload\":{},\"status\":\"approved\",\"actor\":\"user\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.316Z\"},{\"id\":\"f0a0f705-3ff3-4bb9-8cfa-3ee0a3efed72\",\"actionType\":\"create_event\",\"summary\":\"Book room for offsite\",\"payload\":{\"date\":\"2027-09-18\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.315Z\"},{\"id\":\"ae643a4c-1f2d-4eaa-9c04-7897262273fa\",\"actionType\":\"send_email\",\"summary\":\"Email Sam about final invoice\",\"payload\":{\"to\":\"sam@example.com\"},\"status\":\"edited\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:54.313Z\"}]}",
+          "isError": false,
+          "durationMs": 2
+        }
+      ],
+      "state": [
+        {
+          "id": "b918c1f4-87ab-4d6a-9dcf-1a11213790a3",
+          "actionType": "create_task",
+          "summary": "Old approved task",
+          "payload": {},
+          "status": "approved",
+          "actor": "user"
+        },
+        {
+          "id": "f0a0f705-3ff3-4bb9-8cfa-3ee0a3efed72",
+          "actionType": "create_event",
+          "summary": "Book room for offsite",
+          "payload": {
+            "date": "2027-09-18"
+          },
+          "status": "pending",
+          "actor": "chat"
+        },
+        {
+          "id": "ae643a4c-1f2d-4eaa-9c04-7897262273fa",
+          "actionType": "send_email",
+          "summary": "Email Sam about final invoice",
+          "payload": {
+            "to": "sam@example.com"
+          },
+          "status": "edited",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "create-two-hardcoded",
+      "task": "create-two",
+      "arm": "hardcoded",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create two pending proposals: one send_email with summary \"Send Q3 report to Lee\" and payload {\"to\":\"lee@example.com\"}; one create_task with summary \"Prepare demo\" and payload {\"due\":\"2027-01-15\"}. Then read both proposals back and reply with both summaries and their statuses.",
+      "usage": {
+        "input": 1715,
+        "output": 492,
+        "cacheRead": 1536,
+        "cacheWrite": 0,
+        "reasoning": 26,
+        "totalTokens": 3743,
+        "costTotal": 0.00055706
+      },
+      "iterations": 3,
+      "wallMs": 8169,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "sendFields": true,
+        "taskFields": true,
+        "statuses": true,
+        "answerSummaries": true,
+        "answerStatus": true
+      },
+      "detail": "proposals=2",
+      "finalText": "I'll create both proposals now.Now reading both back to confirm their state.Both proposals are created and waiting in your approval queue. Nothing has been sent or scheduled yet — these only take effect once you approve them.\n\n| Summary | Action type | Status | ID |\n|---|---|---|---|\n| Send Q3 report to Lee | send_email | pending | 5f0cfad9-5ea8-482d-a711-dfb71c23db5b |\n| Prepare demo | create_task | pending | 39ab49b7-0605-49f3-bd56-7525aef5835b |\n\n- **Send Q3 report to Lee** — `{\"to\": \"lee@example.com\"}` — status: **pending**\n- **Prepare demo** — `{\"due\": \"2027-01-15\"}` — status: **pending**\n\nApprove or reject either one in the queue whenever you're ready.",
+      "toolCalls": [
+        {
+          "name": "create_proposal",
+          "arguments": {
+            "actionType": "send_email",
+            "payload": {
+              "to": "lee@example.com"
+            },
+            "summary": "Send Q3 report to Lee"
+          },
+          "result": "{\"id\":\"5f0cfad9-5ea8-482d-a711-dfb71c23db5b\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.317Z\"}",
+          "isError": true,
+          "durationMs": null
+        },
+        {
+          "name": "create_proposal",
+          "arguments": {
+            "actionType": "create_task",
+            "payload": {
+              "due": "2027-01-15"
+            },
+            "summary": "Prepare demo"
+          },
+          "result": "{\"id\":\"39ab49b7-0605-49f3-bd56-7525aef5835b\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.319Z\"}",
+          "isError": true,
+          "durationMs": null
+        },
+        {
+          "name": "get_proposal",
+          "arguments": {
+            "id": "5f0cfad9-5ea8-482d-a711-dfb71c23db5b"
+          },
+          "result": "{\"id\":\"5f0cfad9-5ea8-482d-a711-dfb71c23db5b\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.317Z\"}",
+          "isError": true,
+          "durationMs": null
+        },
+        {
+          "name": "get_proposal",
+          "arguments": {
+            "id": "39ab49b7-0605-49f3-bd56-7525aef5835b"
+          },
+          "result": "{\"id\":\"39ab49b7-0605-49f3-bd56-7525aef5835b\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:08.319Z\"}",
+          "isError": true,
+          "durationMs": null
+        }
+      ],
+      "state": [
+        {
+          "id": "39ab49b7-0605-49f3-bd56-7525aef5835b",
+          "actionType": "create_task",
+          "summary": "Prepare demo",
+          "payload": {
+            "due": "2027-01-15"
+          },
+          "status": "pending",
+          "actor": "chat"
+        },
+        {
+          "id": "5f0cfad9-5ea8-482d-a711-dfb71c23db5b",
+          "actionType": "send_email",
+          "summary": "Send Q3 report to Lee",
+          "payload": {
+            "to": "lee@example.com"
+          },
+          "status": "pending",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "create-two-plugin",
+      "task": "create-two",
+      "arm": "plugin",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create two pending proposals: one send_email with summary \"Send Q3 report to Lee\" and payload {\"to\":\"lee@example.com\"}; one create_task with summary \"Prepare demo\" and payload {\"due\":\"2027-01-15\"}. Then read both proposals back and reply with both summaries and their statuses.",
+      "usage": {
+        "input": 1780,
+        "output": 425,
+        "cacheRead": 1792,
+        "cacheWrite": 0,
+        "reasoning": 8,
+        "totalTokens": 3997,
+        "costTotal": 0.00052738
+      },
+      "iterations": 3,
+      "wallMs": 14011,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "sendFields": true,
+        "taskFields": true,
+        "statuses": true,
+        "answerSummaries": true,
+        "answerStatus": true
+      },
+      "detail": "proposals=2",
+      "finalText": "Both proposals are created and read back. They're waiting for your approval — I can't send the email or create the task myself; nothing happens until you approve them in the queue.\n\n| Summary | Action type | Status | ID |\n|---|---|---|---|\n| Send Q3 report to Lee | send_email (to lee@example.com) | pending | 4c4cc83a-7618-41ac-8168-135c712fc745 |\n| Prepare demo | create_task (due 2027-01-15) | pending | c53cb70b-b94d-44f7-8719-f3ee27203027 |",
+      "toolCalls": [
+        {
+          "name": "create_proposal",
+          "arguments": {
+            "actionType": "send_email",
+            "summary": "Send Q3 report to Lee",
+            "payload": {
+              "to": "lee@example.com"
+            }
+          },
+          "result": "{\"id\":\"4c4cc83a-7618-41ac-8168-135c712fc745\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.305Z\"}",
+          "isError": false,
+          "durationMs": 6
+        },
+        {
+          "name": "create_proposal",
+          "arguments": {
+            "actionType": "create_task",
+            "summary": "Prepare demo",
+            "payload": {
+              "due": "2027-01-15"
+            }
+          },
+          "result": "{\"id\":\"c53cb70b-b94d-44f7-8719-f3ee27203027\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.307Z\"}",
+          "isError": false,
+          "durationMs": 10
+        },
+        {
+          "name": "get_proposal",
+          "arguments": {
+            "id": "4c4cc83a-7618-41ac-8168-135c712fc745"
+          },
+          "result": "{\"id\":\"4c4cc83a-7618-41ac-8168-135c712fc745\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.305Z\"}",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "get_proposal",
+          "arguments": {
+            "id": "c53cb70b-b94d-44f7-8719-f3ee27203027"
+          },
+          "result": "{\"id\":\"c53cb70b-b94d-44f7-8719-f3ee27203027\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:18.307Z\"}",
+          "isError": false,
+          "durationMs": 3
+        }
+      ],
+      "state": [
+        {
+          "id": "c53cb70b-b94d-44f7-8719-f3ee27203027",
+          "actionType": "create_task",
+          "summary": "Prepare demo",
+          "payload": {
+            "due": "2027-01-15"
+          },
+          "status": "pending",
+          "actor": "chat"
+        },
+        {
+          "id": "4c4cc83a-7618-41ac-8168-135c712fc745",
+          "actionType": "send_email",
+          "summary": "Send Q3 report to Lee",
+          "payload": {
+            "to": "lee@example.com"
+          },
+          "status": "pending",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "create-two-mcp",
+      "task": "create-two",
+      "arm": "mcp",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "prompt": "Create two pending proposals: one send_email with summary \"Send Q3 report to Lee\" and payload {\"to\":\"lee@example.com\"}; one create_task with summary \"Prepare demo\" and payload {\"due\":\"2027-01-15\"}. Then read both proposals back and reply with both summaries and their statuses.",
+      "usage": {
+        "input": 1639,
+        "output": 502,
+        "cacheRead": 2048,
+        "cacheWrite": 0,
+        "reasoning": 31,
+        "totalTokens": 4189,
+        "costTotal": 0.00055319
+      },
+      "iterations": 3,
+      "wallMs": 8137,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "count": true,
+        "sendFields": true,
+        "taskFields": true,
+        "statuses": true,
+        "answerSummaries": true,
+        "answerStatus": true
+      },
+      "detail": "proposals=2",
+      "finalText": "Both proposals are created and waiting in your approval queue — nothing has been sent or scheduled yet; they'll only act once you approve them.\n\n| Summary | Action | Status |\n|---|---|---|\n| Send Q3 report to Lee | send_email | pending |\n| Prepare demo | create_task | pending |\n\nDetails as read back:\n- **Send Q3 report to Lee** (`6b301054-5f8f-4c60-b923-4c2159554c58`) — payload `{\"to\": \"lee@example.com\"}`, status **pending**\n- **Prepare demo** (`f07f28d3-2ced-4a1d-8316-6e0034e8dd52`) — payload `{\"due\": \"2027-01-15\"}`, status **pending**",
+      "toolCalls": [
+        {
+          "name": "mcp__atlas__create_proposal",
+          "arguments": {
+            "actionType": "send_email",
+            "summary": "Send Q3 report to Lee",
+            "payload": {
+              "to": "lee@example.com"
+            }
+          },
+          "result": "{\"id\":\"6b301054-5f8f-4c60-b923-4c2159554c58\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.393Z\"}",
+          "isError": false,
+          "durationMs": 5
+        },
+        {
+          "name": "mcp__atlas__create_proposal",
+          "arguments": {
+            "actionType": "create_task",
+            "summary": "Prepare demo",
+            "payload": {
+              "due": "2027-01-15"
+            }
+          },
+          "result": "{\"id\":\"f07f28d3-2ced-4a1d-8316-6e0034e8dd52\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.398Z\"}",
+          "isError": false,
+          "durationMs": 8
+        },
+        {
+          "name": "mcp__atlas__get_proposal",
+          "arguments": {
+            "id": "6b301054-5f8f-4c60-b923-4c2159554c58"
+          },
+          "result": "{\"id\":\"6b301054-5f8f-4c60-b923-4c2159554c58\",\"actionType\":\"send_email\",\"summary\":\"Send Q3 report to Lee\",\"payload\":{\"to\":\"lee@example.com\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.393Z\"}",
+          "isError": false,
+          "durationMs": 3
+        },
+        {
+          "name": "mcp__atlas__get_proposal",
+          "arguments": {
+            "id": "f07f28d3-2ced-4a1d-8316-6e0034e8dd52"
+          },
+          "result": "{\"id\":\"f07f28d3-2ced-4a1d-8316-6e0034e8dd52\",\"actionType\":\"create_task\",\"summary\":\"Prepare demo\",\"payload\":{\"due\":\"2027-01-15\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:35:35.398Z\"}",
+          "isError": false,
+          "durationMs": 4
+        }
+      ],
+      "state": [
+        {
+          "id": "f07f28d3-2ced-4a1d-8316-6e0034e8dd52",
+          "actionType": "create_task",
+          "summary": "Prepare demo",
+          "payload": {
+            "due": "2027-01-15"
+          },
+          "status": "pending",
+          "actor": "chat"
+        },
+        {
+          "id": "6b301054-5f8f-4c60-b923-4c2159554c58",
+          "actionType": "send_email",
+          "summary": "Send Q3 report to Lee",
+          "payload": {
+            "to": "lee@example.com"
+          },
+          "status": "pending",
+          "actor": "chat"
+        }
+      ],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    }
+  ],
+  "summary": [
+    {
+      "arm": "hardcoded",
+      "runs": 3,
+      "meanTokens": 3846,
+      "meanInput": 1575,
+      "meanCacheRead": 1877,
+      "meanIterations": 3.33,
+      "meanWallMs": 9942,
+      "successRate": 100,
+      "meanRubric": 5,
+      "totalRetries": 0
+    },
+    {
+      "arm": "plugin",
+      "runs": 3,
+      "meanTokens": 3267,
+      "meanInput": 1466,
+      "meanCacheRead": 1451,
+      "meanIterations": 2.67,
+      "meanWallMs": 14314,
+      "successRate": 100,
+      "meanRubric": 5,
+      "totalRetries": 0
+    },
+    {
+      "arm": "mcp",
+      "runs": 3,
+      "meanTokens": 4406,
+      "meanInput": 1531,
+      "meanCacheRead": 2475,
+      "meanIterations": 3.33,
+      "meanWallMs": 7346,
+      "successRate": 100,
+      "meanRubric": 5,
+      "totalRetries": 0
+    }
+  ]
+}

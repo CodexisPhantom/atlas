@@ -1,0 +1,306 @@
+{
+  "startedAt": "2026-12-28T10:38:36.450Z",
+  "finishedAt": "2026-12-28T10:39:05.005Z",
+  "conditions": {
+    "provider": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "thinking": "low",
+    "pi": "1.12.0",
+    "bun": "1.4.5",
+    "corpus": {
+      "file": "research/context-volume/thread.json",
+      "seed": 20261228,
+      "messages": 52,
+      "chars": 17942
+    },
+    "wholeHistory": "all thread messages in the user prompt, no tools",
+    "selected": "deterministic keyword-overlap selection of at most 6 messages using queryTokens/selectRelevant in run.ts, no LLM call in the selection step",
+    "scoring": "deterministic keyword checks in research/context-volume/run.ts"
+  },
+  "preflight": [
+    {
+      "task": "venue-budget",
+      "selectedMessageIds": [
+        "th-001",
+        "th-020",
+        "th-021",
+        "th-027",
+        "th-039",
+        "th-052"
+      ]
+    },
+    {
+      "task": "catering-deadline",
+      "selectedMessageIds": [
+        "th-022",
+        "th-035"
+      ]
+    },
+    {
+      "task": "open-decisions",
+      "selectedMessageIds": [
+        "th-024",
+        "th-027",
+        "th-036",
+        "th-052"
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "runId": "venue-budget-whole-history",
+      "arm": "whole-history",
+      "task": "venue-budget",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "What venue, date, and per-person budget were confirmed for the team offsite?",
+      "messageCount": 52,
+      "promptChars": 12499,
+      "promptSha256": "4de17459573c06ae0e63d1469cf7d8f170c0326e7fea9801a1caadeb8d6c395c",
+      "usage": {
+        "input": 3959,
+        "output": 78,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 47,
+        "totalTokens": 4037,
+        "costTotal": 0.00064065
+      },
+      "iterations": 1,
+      "wallMs": 1946,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "venue": true,
+        "date": true,
+        "budget": true
+      },
+      "finalText": "Kraftwerk Zürich, 18 September 2027, with a per-person budget of CHF 140 (confirmed in message th-020).",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "venue-budget-selected",
+      "arm": "selected",
+      "task": "venue-budget",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "What venue, date, and per-person budget were confirmed for the team offsite?",
+      "messageCount": 6,
+      "selectedMessageIds": [
+        "th-001",
+        "th-020",
+        "th-021",
+        "th-027",
+        "th-039",
+        "th-052"
+      ],
+      "promptChars": 1567,
+      "promptSha256": "4319e2af3290cf6d4c366c609dd112a3878c3dd4c954395248c60323595ca816",
+      "prompt": "Question: What venue, date, and per-person budget were confirmed for the team offsite?\n\nThread:\n\n--- Message th-001 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-08-20T09:00:00.000Z\nSubject: Re: Offsite planning 2027\n\nKickoff for the team offsite. Please use this thread for venue ideas, dates, budget questions and travel notes.\n\n--- Message th-020 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-02T09:23:00.000Z\nSubject: Re: Offsite planning 2027\n\nThe final date and venue are confirmed: Kraftwerk Zürich, 18 September 2027, with a per-person budget of CHF 140.\n\n--- Message th-021 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-03T09:40:00.000Z\nSubject: Re: Offsite planning 2027\n\nGreat news on the venue. I updated the budget sheet to match the per-person cap.\n\n--- Message th-027 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-07T09:22:00.000Z\nSubject: Re: Offsite planning 2027\n\nOne open decision remains: the budget cap owner is Priya Nair. We still need to decide whether the cap includes travel or only the venue.\n\n--- Message th-039 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-15T09:46:00.000Z\nSubject: Re: Offsite planning 2027\n\nThe current per-person estimate still fits under the cap if we keep the shuttle to two trips and choose the standard lunch.\n\n--- Message th-052 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-24T09:27:00.000Z\nSubject: Re: Offsite planning 2027\n\nThanks everyone. I will post a short summary of the confirmed items and the remaining open decisions tomorrow.",
+      "usage": {
+        "input": 624,
+        "output": 100,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 65,
+        "totalTokens": 724,
+        "costTotal": 0.0001536
+      },
+      "iterations": 1,
+      "wallMs": 1525,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "venue": true,
+        "date": true,
+        "budget": true
+      },
+      "finalText": "The team offsite was confirmed for **Kraftwerk Zürich** on **18 September 2027**, with a per-person budget of **CHF 140**.",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "catering-deadline-whole-history",
+      "arm": "whole-history",
+      "task": "catering-deadline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "Who is running catering, and what is the headcount deadline?",
+      "messageCount": 52,
+      "promptChars": 12483,
+      "promptSha256": "c604a675a23b4dd12f23deeeb6da69e0b70385c58dbec527a5fc68393898d11e",
+      "usage": {
+        "input": 3955,
+        "output": 95,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 54,
+        "totalTokens": 4050,
+        "costTotal": 0.00065025
+      },
+      "iterations": 1,
+      "wallMs": 2017,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "person": true,
+        "deadline": true
+      },
+      "finalText": "Catering is being run by **Sofia Almeida**. The headcount deadline is **3 September 2027** (reply to the sign-up sheet before then). — Message th-022",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "catering-deadline-selected",
+      "arm": "selected",
+      "task": "catering-deadline",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "Who is running catering, and what is the headcount deadline?",
+      "messageCount": 2,
+      "selectedMessageIds": [
+        "th-022",
+        "th-035"
+      ],
+      "promptChars": 569,
+      "promptSha256": "aa187925c3373cf1c49fdb1f37102eaba8e6c0d650c3e148b391142630a9d78a",
+      "prompt": "Question: Who is running catering, and what is the headcount deadline?\n\nThread:\n\n--- Message th-022 ---\nFrom: Sofia Almeida <sofia.almeida@example.com>\nDate: 2026-09-03T09:57:00.000Z\nSubject: Re: Offsite planning 2027\n\nCatering is being run by Sofia Almeida. The headcount deadline is 3 September 2027, so please reply to the sign-up sheet before then.\n\n--- Message th-035 ---\nFrom: Luca Ferrari <luca.ferrari@example.com>\nDate: 2026-09-12T09:38:00.000Z\nSubject: Re: Offsite planning 2027\n\nI will confirm the number of shuttle passengers once the final headcount is in.",
+      "usage": {
+        "input": 320,
+        "output": 117,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 89,
+        "totalTokens": 437,
+        "costTotal": 0.0001182
+      },
+      "iterations": 1,
+      "wallMs": 2243,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "person": true,
+        "deadline": true
+      },
+      "finalText": "Catering is being run by **Sofia Almeida**, and the headcount deadline is **3 September 2027**.",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "open-decisions-whole-history",
+      "arm": "whole-history",
+      "task": "open-decisions",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "List the three open decisions from the thread and the owner of each.",
+      "messageCount": 52,
+      "promptChars": 12491,
+      "promptSha256": "f2e94711f92bcf0322ddece3fdfb09aa366085f8d6e699376aa797c52fea80be",
+      "usage": {
+        "input": 3956,
+        "output": 276,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 208,
+        "totalTokens": 4232,
+        "costTotal": 0.000759
+      },
+      "iterations": 1,
+      "wallMs": 2693,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "menu": true,
+        "shuttle": true,
+        "budget": true
+      },
+      "finalText": "The three open decisions and owners are:\n\n1. **Menu tasting** — Sofia Almeida  \n2. **Shuttle bus** — Luca Ferrari  \n3. **Budget cap** — Priya Nair (still needs a decision on whether the cap includes travel or only the venue)\n\nSources: th-024 and th-027.",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    },
+    {
+      "runId": "open-decisions-selected",
+      "arm": "selected",
+      "task": "open-decisions",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "thinking": "low",
+      "question": "List the three open decisions from the thread and the owner of each.",
+      "messageCount": 4,
+      "selectedMessageIds": [
+        "th-024",
+        "th-027",
+        "th-036",
+        "th-052"
+      ],
+      "promptChars": 1088,
+      "promptSha256": "65889005c4e55c106d9a00749304ee14673e373712b99949733580fef66ac085",
+      "prompt": "Question: List the three open decisions from the thread and the owner of each.\n\nThread:\n\n--- Message th-024 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-05T09:31:00.000Z\nSubject: Re: Offsite planning 2027\n\nOpen decisions after today's call: the menu tasting owner is Sofia Almeida, and the shuttle bus owner is Luca Ferrari.\n\n--- Message th-027 ---\nFrom: Priya Nair <priya.nair@example.com>\nDate: 2026-09-07T09:22:00.000Z\nSubject: Re: Offsite planning 2027\n\nOne open decision remains: the budget cap owner is Priya Nair. We still need to decide whether the cap includes travel or only the venue.\n\n--- Message th-036 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-13T09:55:00.000Z\nSubject: Re: Offsite planning 2027\n\nLet us review the open decisions again next Tuesday and close anything that does not need more discussion.\n\n--- Message th-052 ---\nFrom: Mira Chen <mira.chen@example.com>\nDate: 2026-09-24T09:27:00.000Z\nSubject: Re: Offsite planning 2027\n\nThanks everyone. I will post a short summary of the confirmed items and the remaining open decisions tomorrow.",
+      "usage": {
+        "input": 464,
+        "output": 285,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 198,
+        "totalTokens": 749,
+        "costTotal": 0.0002406
+      },
+      "iterations": 1,
+      "wallMs": 3110,
+      "success": true,
+      "rubric": 5,
+      "checks": {
+        "menu": true,
+        "shuttle": true,
+        "budget": true
+      },
+      "finalText": "The thread names three decisions with owners:\n\n- **Menu tasting** — owner: **Sofia Almeida** (th-024)\n- **Shuttle bus** — owner: **Luca Ferrari** (th-024)\n- **Budget cap** — owner: **Priya Nair** (th-027)\n\nNote: th-027 also says “One open decision remains,” referring only to the budget cap.",
+      "toolCalls": [],
+      "exitCode": 0,
+      "error": null,
+      "retries": 0
+    }
+  ],
+  "summary": [
+    {
+      "arm": "whole-history",
+      "runs": 3,
+      "meanTokens": 4106,
+      "meanInput": 3957,
+      "meanCacheRead": 0,
+      "meanIterations": 1,
+      "meanWallMs": 2219,
+      "successRate": 100,
+      "meanRubric": 5,
+      "totalRetries": 0
+    },
+    {
+      "arm": "selected",
+      "runs": 3,
+      "meanTokens": 637,
+      "meanInput": 469,
+      "meanCacheRead": 0,
+      "meanIterations": 1,
+      "meanWallMs": 2293,
+      "successRate": 100,
+      "meanRubric": 5,
+      "totalRetries": 0
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "runId": "create-one-mcp",
+  "task": "create-one",
+  "arm": "mcp",
+  "model": "deepseek-v4.1-flash",
+  "provider": "opencode-go",
+  "thinking": "low",
+  "prompt": "Use the proposal tools to create one pending proposal with actionType \"send_email\", summary \"Email Mira about Friday\", and payload {\"to\":\"mira@example.com\",\"subject\":\"Friday\"}. Then list proposals and reply with the created proposal's id and status.",
+  "usage": {
+    "input": 846,
+    "output": 230,
+    "cacheRead": 2304,
+    "cacheWrite": 0,
+    "reasoning": 7,
+    "totalTokens": 3380,
+    "costTotal": 0.00027181
+  },
+  "iterations": 3,
+  "wallMs": 4902,
+  "success": true,
+  "rubric": 5,
+  "checks": {
+    "count": true,
+    "fields": true,
+    "status": true,
+    "answerId": true,
+    "answerStatus": true
+  },
+  "detail": "proposals=1",
+  "finalText": "I created one proposal, and it's waiting in the approval queue — nothing is sent until you approve it.\n\n- **id:** 42dbcf58-d8d8-4a03-9fa9-24183a1a83fa\n- **status:** pending\n- **action:** send_email — to mira@example.com, subject \"Friday\"\n\nThe proposal list confirms it's the only item there.",
+  "toolCalls": [
+    {
+      "name": "mcp__atlas__create_proposal",
+      "arguments": {
+        "actionType": "send_email",
+        "summary": "Email Mira about Friday",
+        "payload": {
+          "to": "mira@example.com",
+          "subject": "Friday"
+        }
+      },
+      "result": "{\"id\":\"42dbcf58-d8d8-4a03-9fa9-24183a1a83fa\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:13.731Z\"}",
+      "isError": false,
+      "durationMs": 7
+    },
+    {
+      "name": "mcp__atlas__list_proposals",
+      "arguments": {},
+      "result": "{\"proposals\":[{\"id\":\"42dbcf58-d8d8-4a03-9fa9-24183a1a83fa\",\"actionType\":\"send_email\",\"summary\":\"Email Mira about Friday\",\"payload\":{\"to\":\"mira@example.com\",\"subject\":\"Friday\"},\"status\":\"pending\",\"actor\":\"chat\",\"result\":null,\"error\":null,\"createdAt\":\"2026-12-28T10:34:13.731Z\"}]}",
+      "isError": false,
+      "durationMs": 5
+    }
+  ],
+  "state": [
+    {
+      "id": "42dbcf58-d8d8-4a03-9fa9-24183a1a83fa",
+      "actionType": "send_email",
+      "summary": "Email Mira about Friday",
+      "payload": {
+        "to": "mira@example.com",
+        "subject": "Friday"
+      },
+      "status": "pending",
+      "actor": "chat"
+    }
+  ],
+  "exitCode": 0,
+  "error": null,
+  "retries": 0
+}
