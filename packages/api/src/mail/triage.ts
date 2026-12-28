@@ -88,7 +88,7 @@ export function headersPrompt(threadSubject: string | null, messages: Message[])
 }
 
 /** Cuts to `max` characters (-1: no cut) without leaving half a placeholder such as `<PHONE_`. */
-function cut(text: string, max: number): string {
+export function cut(text: string, max: number): string {
   let out = text.replace(/\s+/g, " ").trim();
   if (max < 0) return out;
   out = out.slice(0, max);

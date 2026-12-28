@@ -11,14 +11,16 @@ import {
   type Proposal,
   UnknownProposalTypeError,
 } from "../approvals/service";
-import { prepareEmail } from "../mail/capability";
+import { prepareEmail } from "../mail/proposal";
 
 export type { Tool } from "../capabilities/types";
 
 export type ChatToolContext = ToolContext & { registry: CapabilityRegistry };
 
 /** What the model sees of a proposal. */
-function view(proposal: Proposal) {
+async function view(registry: CapabilityRegistry, proposal: Proposal) {
+  const custom = await registry.modelView(proposal);
+  if (custom !== undefined) return custom;
   const { id, actionType, summary, payload, status, actor, result, error, createdAt } = proposal;
   return {
     id,
@@ -100,7 +102,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
             },
             registry,
           );
-          return view(proposal);
+          return await view(registry, proposal);
         } catch (error) {
           if (error instanceof UnknownProposalTypeError) return { error: error.message };
           throw error;
@@ -123,7 +125,11 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
       async run(args) {
         const status = proposalStatuses.find((candidate) => candidate === args.status);
         const rows = await listProposals(db, userId, status);
-        return { proposals: rows.slice(0, 50).map((proposal) => view(proposal)) };
+        return {
+          proposals: await Promise.all(
+            rows.slice(0, 50).map((proposal) => view(registry, proposal)),
+          ),
+        };
       },
     },
     {
@@ -139,7 +145,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
       async run(args) {
         const id = asString(args.id);
         if (!id) return { error: "id must be a string" };
-        return view(await getProposal(db, id, userId, "chat"));
+        return await view(registry, await getProposal(db, id, userId, "chat"));
       },
     },
     {
@@ -172,7 +178,10 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
           if ("error" in email) return email;
           payload = email.payload;
         }
-        return view(await decide(db, id, userId, { event: "edit", summary, payload }, "chat"));
+        return await view(
+          registry,
+          await decide(db, id, userId, { event: "edit", summary, payload }, "chat"),
+        );
       },
     },
   ];

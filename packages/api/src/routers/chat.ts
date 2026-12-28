@@ -10,13 +10,15 @@ import { z } from "zod";
 import { createCapabilityRegistry } from "../capabilities";
 import { runToolLoop, type ChatEvent } from "../chat/loop";
 import { createChatTools } from "../chat/tools";
+import { openChatVault, restoreText, restoreValue, sealChatVault } from "../chat/vault";
 import { metered } from "../metered";
 import { protectedProcedure } from "../index";
 
 const SYSTEM_PROMPT =
-  "You are Atlas, a personal assistant. Tools never act directly: an outgoing action " +
-  "becomes a proposal in the approval queue. You can create, list, read and edit " +
-  "proposals; only the user approves or rejects them. Say so when you create or edit one.";
+  "You are Atlas, a personal assistant. Use the mail tools to read, search and summarize " +
+  "threads and to draft replies. Tools never act directly: an outgoing action becomes a " +
+  "proposal in the approval queue. You can create, list, read and edit proposals; only the " +
+  "user approves or rejects them. Say so when you create or edit one.";
 
 /** The prompt includes the current time so the model can resolve relative dates and weekdays. */
 export function systemPrompt(now: Date = new Date()): string {
@@ -29,7 +31,7 @@ export function systemPrompt(now: Date = new Date()): string {
 /** A missing or foreign chat session is audited as a denial. */
 export async function assertOwnSession(db: Database, sessionId: string, userId: string) {
   const [found] = await db
-    .select({ id: chatSessions.id })
+    .select()
     .from(chatSessions)
     .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)));
   if (!found) {
@@ -43,6 +45,7 @@ export async function assertOwnSession(db: Database, sessionId: string, userId: 
     );
     throw new ORPCError("NOT_FOUND", { message: "Chat session not found" });
   }
+  return found;
 }
 
 async function loadMessages(db: Database, sessionId: string) {
@@ -108,8 +111,22 @@ export const chatRouter = {
   listMessages: protectedProcedure
     .input(z.object({ sessionId: z.string() }))
     .handler(async ({ context, input }) => {
-      await assertOwnSession(context.db, input.sessionId, context.session.user.id);
-      return loadMessages(context.db, input.sessionId);
+      const session = await assertOwnSession(
+        context.db,
+        input.sessionId,
+        context.session.user.id,
+      );
+      const messages = await loadMessages(context.db, input.sessionId);
+      const vault = openChatVault(session.id, session.vault, context.encryptionKey);
+      return messages.map((message) => ({
+        ...message,
+        content:
+          message.role === "assistant" ? restoreText(message.content, vault) : message.content,
+        toolCalls: message.toolCalls.map((call) => ({
+          ...call,
+          result: restoreValue(call.result, vault),
+        })),
+      }));
     }),
 
   /** Streams the reply to one user message over SSE (oRPC event iterator). */
@@ -117,7 +134,7 @@ export const chatRouter = {
     .input(z.object({ sessionId: z.string(), content: z.string().trim().min(1).max(20_000) }))
     .handler(async function* ({ context, input }): AsyncGenerator<ChatEvent> {
       const { db, ai } = context;
-      await assertOwnSession(db, input.sessionId, context.session.user.id);
+      const session = await assertOwnSession(db, input.sessionId, context.session.user.id);
       if (!ai) {
         yield { type: "error", message: "AI is not configured (set AI_MODEL and AI_API_KEY)" };
         return;
@@ -128,33 +145,61 @@ export const chatRouter = {
         .values({ sessionId: input.sessionId, role: "user", content: input.content });
       const history = toHistory(await loadMessages(db, input.sessionId));
 
-      const registry = createCapabilityRegistry({ db, encryptionKey: context.encryptionKey });
-      const model = metered(ai, db, context.session.user.id, "chat");
-      yield* runToolLoop({
-        history,
-        streamChat: (messages, tools) => model.streamChat(messages, tools, input.sessionId),
-        tools: createChatTools({
-          db,
-          userId: context.session.user.id,
-          sessionId: input.sessionId,
-          registry,
-        }),
-        async saveAssistant(content, toolResults) {
-          const [message] = await db
-            .insert(chatMessages)
-            .values({ sessionId: input.sessionId, role: "assistant", content })
-            .returning({ id: chatMessages.id });
-          if (!toolResults.length) return;
-          await db.insert(chatToolCalls).values(
-            toolResults.map(({ call, result }) => ({
-              messageId: message!.id,
-              callId: call.id,
-              name: call.name,
-              arguments: call.arguments,
-              result,
-            })),
-          );
-        },
+      const vault = openChatVault(session.id, session.vault, context.encryptionKey);
+      const sealedBefore = JSON.stringify(vault.toJSON());
+      const registry = createCapabilityRegistry({
+        db,
+        encryptionKey: context.encryptionKey,
+        ai,
+        embedder: context.embedder,
+        mailPrivacy: context.mailPrivacy,
+        vault,
       });
+      const model = metered(ai, db, context.session.user.id, "chat");
+      try {
+        for await (const event of runToolLoop({
+          history,
+          streamChat: (messages, tools) => model.streamChat(messages, tools, input.sessionId),
+          tools: createChatTools({
+            db,
+            userId: context.session.user.id,
+            sessionId: input.sessionId,
+            registry,
+          }),
+          async saveAssistant(content, toolResults, rawContent) {
+            const [message] = await db
+              .insert(chatMessages)
+              .values({
+                sessionId: input.sessionId,
+                role: "assistant",
+                content: rawContent ?? content,
+              })
+              .returning({ id: chatMessages.id });
+            if (!toolResults.length) return;
+            await db.insert(chatToolCalls).values(
+              toolResults.map(({ call, result }) => ({
+                messageId: message!.id,
+                callId: call.id,
+                name: call.name,
+                arguments: call.arguments,
+                result,
+              })),
+            );
+          },
+        })) {
+          if (event.type === "tool_call") {
+            yield { ...event, result: restoreValue(event.result, vault) };
+          } else {
+            yield event;
+          }
+        }
+      } finally {
+        if (JSON.stringify(vault.toJSON()) !== sealedBefore) {
+          await db
+            .update(chatSessions)
+            .set({ vault: sealChatVault(session.id, vault, context.encryptionKey) })
+            .where(eq(chatSessions.id, session.id));
+        }
+      }
     }),
 };

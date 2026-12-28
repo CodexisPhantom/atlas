@@ -51,16 +51,21 @@ describe("chat approval tools", () => {
       "complete_task",
       "create_proposal",
       "create_task",
+      "draft_mail_reply",
       "edit_proposal",
       "get_proposal",
       "link_note",
       "list_events",
+      "list_mail_threads",
       "list_proposals",
       "list_tasks",
       "prioritize_task",
       "propose_note",
+      "read_mail_thread",
+      "search_mail",
       "search_notes",
       "set_task_due_date",
+      "summarize_mail_thread",
     ]);
   });
 

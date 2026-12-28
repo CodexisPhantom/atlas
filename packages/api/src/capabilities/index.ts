@@ -1,7 +1,10 @@
+import type { AIProvider, Embedder } from "@atlas/ai";
 import type { Database } from "@atlas/db";
+import type { Vault } from "@atlas/privacy";
 
 import { createCalendarCapability } from "../calendar/capability";
 import { createMailCapability } from "../mail/capability";
+import type { MailPrivacyConfig } from "../mail/privacy-config";
 import { createNotesCapability } from "../notes/capability";
 import { createTasksCapability } from "../tasks/capability";
 import { CapabilityRegistry } from "./registry";
@@ -12,16 +15,20 @@ export type { Capability, ProposalType, Tool, ToolContext } from "./types";
 export type CapabilityOptions = {
   db: Database;
   encryptionKey: Uint8Array;
+  ai?: AIProvider | null;
+  embedder?: Embedder | null;
+  mailPrivacy?: MailPrivacyConfig;
+  vault?: Vault;
   /** Test seam for relative dates read by task tools. */
   now?: () => Date;
 };
 
 /** Capabilities shipped with Atlas. Add a capability here and nothing in chat changes. */
-export function createCapabilityRegistry({ db, encryptionKey, now }: CapabilityOptions) {
+export function createCapabilityRegistry(options: CapabilityOptions) {
   const registry = new CapabilityRegistry();
-  registry.register(createMailCapability({ db, encryptionKey }));
+  registry.register(createMailCapability(options));
   registry.register(createCalendarCapability());
-  registry.register(createNotesCapability({ db }));
-  registry.register(createTasksCapability({ db, registry, now }));
+  registry.register(createNotesCapability({ db: options.db }));
+  registry.register(createTasksCapability({ db: options.db, registry, now: options.now }));
   return registry;
 }
