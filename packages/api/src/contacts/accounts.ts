@@ -14,7 +14,7 @@ import {
 
 const { passwordEncrypted: _, ...publicColumns } = getColumns(cardAccounts);
 
-/** An account as surfaces see it: no credential, not even ciphertext. */
+/** An account without its credential, not even the ciphertext. */
 export type CardAccount = Omit<typeof cardAccounts.$inferSelect, "passwordEncrypted">;
 
 export class CardAccountNotFoundError extends Error {
@@ -94,6 +94,27 @@ async function update(
   return account;
 }
 
+async function updateIfPasswordMatches(
+  db: Database,
+  id: string,
+  userId: string,
+  passwordEncrypted: string,
+  values: Partial<typeof cardAccounts.$inferInsert>,
+): Promise<CardAccount | null> {
+  const [account] = await db
+    .update(cardAccounts)
+    .set(values)
+    .where(
+      and(
+        eq(cardAccounts.id, id),
+        eq(cardAccounts.userId, userId),
+        eq(cardAccounts.passwordEncrypted, passwordEncrypted),
+      ),
+    )
+    .returning(publicColumns);
+  return account ?? null;
+}
+
 /** Re-auth: replaces the app password and clears the failure state. */
 export function setCardPassword(
   db: Database,
@@ -165,7 +186,7 @@ export async function withCardAccount<T>(
   } catch (error) {
     const auth = isAuthError(error);
     const failureCount = row.failureCount + 1;
-    await update(db, id, userId, {
+    await updateIfPasswordMatches(db, id, userId, passwordEncrypted, {
       status: auth ? "auth_failed" : "error",
       lastError: cardErrorMessage(error),
       failureCount,
@@ -174,14 +195,20 @@ export async function withCardAccount<T>(
     throw error;
   }
 
-  const updated = await update(db, id, userId, {
+  const updated = await updateIfPasswordMatches(db, id, userId, passwordEncrypted, {
     status: "ok",
     lastError: null,
     failureCount: 0,
     nextRetryAt: null,
     lastSuccessAt: new Date(),
   });
-  return { account: updated, result };
+  if (updated) return { account: updated, result };
+  const [current] = await db
+    .select(publicColumns)
+    .from(cardAccounts)
+    .where(and(eq(cardAccounts.id, id), eq(cardAccounts.userId, userId)));
+  if (!current) throw new CardAccountNotFoundError();
+  return { account: current, result };
 }
 
 /**

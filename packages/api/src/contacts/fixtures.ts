@@ -88,13 +88,26 @@ export const cloneCardFixture = (provider: CardProvider): CardDavFixture =>
 
 export type FakeServer = { port: number; stop(): void };
 
-export type FakeCardDavRequest = { method: string; path: string };
+export type FakeCardDavRequest = {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: string;
+};
+
+export type FakeCardDavIntercept = (input: {
+  req: Request;
+  url: URL;
+  body: string;
+}) => Response | undefined | Promise<Response | undefined>;
 
 export type FakeCardDav = FakeServer & {
   requests: FakeCardDavRequest[];
+  intercept?: FakeCardDavIntercept;
   addContact(addressBookHref: string, href: string, vcard: string): string;
   updateContact(addressBookHref: string, href: string, vcard: string): string;
   removeContact(addressBookHref: string, href: string): void;
+  removeAddressBook(addressBookHref: string): void;
 };
 
 type BookState = {
@@ -177,7 +190,12 @@ export function startFakeCardDav(
     async fetch(req) {
       const url = new URL(req.url);
       const path = url.pathname;
-      requests.push({ method: req.method, path });
+      const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
+      const headers: Record<string, string> = {};
+      req.headers.forEach((value, key) => {
+        headers[key.toLowerCase()] = value;
+      });
+      requests.push({ method: req.method, path, headers, body });
       if (req.headers.get("authorization") !== expectedAuth) {
         return new Response(
           errorXml("Sabre\\DAV\\Exception\\NotAuthenticated", "Username or password was incorrect"),
@@ -190,7 +208,8 @@ export function startFakeCardDav(
           },
         );
       }
-      const body = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
+      const intercepted = await api.intercept?.({ req, url, body });
+      if (intercepted) return intercepted;
       const depth = req.headers.get("depth") ?? "0";
 
       if (req.method === "PROPFIND") {
@@ -386,7 +405,7 @@ export function startFakeCardDav(
     },
   });
 
-  return {
+  const api: FakeCardDav = {
     port: server.port!,
     stop: () => server.stop(true),
     requests,
@@ -407,5 +426,11 @@ export function startFakeCardDav(
       if (!book.contacts.has(href)) throw new Error(`Unknown contact ${href}`);
       dropContact(book, href);
     },
+    removeAddressBook(addressBookHref) {
+      const index = books.findIndex((book) => book.href === addressBookHref);
+      if (index < 0) throw new Error(`Unknown address book ${addressBookHref}`);
+      books.splice(index, 1);
+    },
   };
+  return api;
 }
