@@ -6,6 +6,7 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 import { type CardAccount, withCardAccount } from "./accounts";
 import {
   cardErrorMessage,
+  CardDavError,
   type AddressBook,
   type CardConnectionConfig,
   type CardConnector,
@@ -125,6 +126,7 @@ async function saveAddressBook(
   accountId: string,
   book: AddressBook,
   syncToken: string,
+  expectedToken: string | null,
 ): Promise<void> {
   const values = { name: book.name, syncToken, ctag: book.ctag ?? null };
   const [existing] = await db
@@ -135,10 +137,40 @@ async function saveAddressBook(
       ctag: cardAddressBooks.ctag,
     })
     .from(cardAddressBooks)
-    .where(and(eq(cardAddressBooks.accountId, accountId), eq(cardAddressBooks.href, book.href)));
+    .where(and(eq(cardAddressBooks.accountId, accountId), eq(cardAddressBooks.href, book.href)))
+    .for("update");
   if (!existing) {
-    await db.insert(cardAddressBooks).values({ accountId, href: book.href, ...values });
-    return;
+    if (expectedToken !== null) {
+      throw new CardDavError("CardDAV address book changed during sync");
+    }
+    const inserted = await db
+      .insert(cardAddressBooks)
+      .values({ accountId, href: book.href, ...values })
+      .onConflictDoNothing({
+        target: [cardAddressBooks.accountId, cardAddressBooks.href],
+      })
+      .returning({ id: cardAddressBooks.id });
+    if (inserted.length > 0) return;
+    const [race] = await db
+      .select({
+        name: cardAddressBooks.name,
+        syncToken: cardAddressBooks.syncToken,
+        ctag: cardAddressBooks.ctag,
+      })
+      .from(cardAddressBooks)
+      .where(and(eq(cardAddressBooks.accountId, accountId), eq(cardAddressBooks.href, book.href)));
+    if (
+      race &&
+      race.name === values.name &&
+      race.syncToken === values.syncToken &&
+      race.ctag === values.ctag
+    ) {
+      return;
+    }
+    throw new CardDavError("CardDAV address book changed during sync");
+  }
+  if ((existing.syncToken ?? null) !== expectedToken) {
+    throw new CardDavError("CardDAV address book changed during sync");
   }
   if (
     existing.name === values.name &&
@@ -147,7 +179,39 @@ async function saveAddressBook(
   ) {
     return;
   }
-  await db.update(cardAddressBooks).set(values).where(eq(cardAddressBooks.id, existing.id));
+  const tokenGuard =
+    existing.syncToken === null
+      ? isNull(cardAddressBooks.syncToken)
+      : eq(cardAddressBooks.syncToken, existing.syncToken);
+  const updated = await db
+    .update(cardAddressBooks)
+    .set(values)
+    .where(and(eq(cardAddressBooks.id, existing.id), tokenGuard))
+    .returning({ id: cardAddressBooks.id });
+  if (updated.length === 0) {
+    throw new CardDavError("CardDAV address book changed during sync");
+  }
+}
+
+const activeAccountSyncs = new Map<string, Promise<void>>();
+
+async function withAccountSyncLock<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+  const previous = activeAccountSyncs.get(accountId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  activeAccountSyncs.set(accountId, tail);
+  await previous;
+  try {
+    return await run();
+  } finally {
+    release();
+    if (activeAccountSyncs.get(accountId) === tail) {
+      activeAccountSyncs.delete(accountId);
+    }
+  }
 }
 
 async function syncAddressBook(
@@ -161,7 +225,8 @@ async function syncAddressBook(
     .select({ syncToken: cardAddressBooks.syncToken })
     .from(cardAddressBooks)
     .where(and(eq(cardAddressBooks.accountId, account.id), eq(cardAddressBooks.href, book.href)));
-  const changes = await connector.fetchChanges(book.href, state?.syncToken ?? null);
+  const expectedToken = state?.syncToken ?? null;
+  const changes = await connector.fetchChanges(book.href, expectedToken);
 
   await db.transaction(async (tx) => {
     const live = new Set<string>();
@@ -177,7 +242,7 @@ async function syncAddressBook(
     if (changes.reset) {
       stats.deleted += await deleteMissing(tx, account, book.href, live);
     }
-    await saveAddressBook(tx, account.id, book, changes.syncToken);
+    await saveAddressBook(tx, account.id, book, changes.syncToken, expectedToken);
   });
   stats.addressBooks++;
 }
@@ -195,22 +260,47 @@ export async function syncCardAccount(
   userId: string,
   open?: Open,
 ): Promise<CardSyncStats> {
-  const { result } = await withCardAccount(
-    db,
-    key,
-    id,
-    userId,
-    async (connector, account) => {
-      const stats: CardSyncStats = { addressBooks: 0, inserted: 0, updated: 0, deleted: 0 };
-      const books = await connector.listAddressBooks();
-      for (const book of books) {
-        await syncAddressBook(db, connector, account, book, stats);
-      }
-      return stats;
-    },
-    open,
-  );
-  return result;
+  return withAccountSyncLock(id, async () => {
+    const { result } = await withCardAccount(
+      db,
+      key,
+      id,
+      userId,
+      async (connector, account) => {
+        const stats: CardSyncStats = { addressBooks: 0, inserted: 0, updated: 0, deleted: 0 };
+        const books = await connector.listAddressBooks();
+        const live = new Set(books.map((book) => book.href));
+        await db.transaction(async (tx) => {
+          const existing = await tx
+            .select({ href: cardAddressBooks.href })
+            .from(cardAddressBooks)
+            .where(eq(cardAddressBooks.accountId, account.id));
+          const removed = existing
+            .map((row) => row.href)
+            .filter((href) => !live.has(href));
+          if (removed.length === 0) return;
+          const deleted = await tx
+            .delete(contacts)
+            .where(
+              and(eq(contacts.accountId, account.id), inArray(contacts.addressBook, removed)),
+            )
+            .returning({ id: contacts.id });
+          await tx
+            .delete(cardAddressBooks)
+            .where(
+              and(eq(cardAddressBooks.accountId, account.id), inArray(cardAddressBooks.href, removed)),
+            );
+          stats.deleted += deleted.length;
+        });
+        for (const book of books) {
+          await syncAddressBook(db, connector, account, book, stats);
+        }
+        return stats;
+      },
+      open,
+    );
+    return result;
+  });
 }
 
 /**

@@ -6,7 +6,12 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { createTestDb } from "../test-db";
 import { createCardAccount, setCardEnabled } from "./accounts";
-import { openCardConnector, type CardConnectionConfig, type CardConnector } from "./connector";
+import {
+  CardDavError,
+  openCardConnector,
+  type CardConnectionConfig,
+  type CardConnector,
+} from "./connector";
 import { cloneCardFixture, startFakeCardDav, type FakeCardDav, type FakeServer } from "./fixtures";
 import { syncCardAccount, syncDueCardAccounts } from "./sync";
 
@@ -51,6 +56,7 @@ const booksOf = (accountId: string) =>
   db.select().from(cardAddressBooks).where(eq(cardAddressBooks.accountId, accountId));
 
 const bookHref = "/addressbooks/AB12345/contacts/";
+const teamHref = "/addressbooks/AB12345/team/";
 const adaHref = "/addressbooks/AB12345/contacts/ada-lovelace.vcf";
 const graceHref = "/addressbooks/AB12345/contacts/grace-hopper.vcf";
 
@@ -191,6 +197,130 @@ for (const provider of cardProviders) {
       expect(rows).toHaveLength(2);
       const [book] = (await booksOf(account.id)).filter((row) => row.href === bookHref);
       expect(book!.syncToken).toBe("http://sabre.io/ns/sync/2");
+    });
+
+    test("a removed address book drops its mirror row and contacts", async () => {
+      const { account, server, sync } = await setup(provider);
+      await sync();
+      expect((await contactsOf(account.id)).some((row) => row.addressBook === teamHref)).toBe(
+        true,
+      );
+      server.removeAddressBook(teamHref);
+
+      expect(await sync()).toEqual({
+        addressBooks: 1,
+        inserted: 0,
+        updated: 0,
+        deleted: 1,
+      });
+      expect((await booksOf(account.id)).map((row) => row.href)).toEqual([bookHref]);
+      expect((await contactsOf(account.id)).some((row) => row.addressBook === teamHref)).toBe(
+        false,
+      );
+    });
+
+    test("overlapping syncs for one account run one after the other", async () => {
+      const { account, server, sync } = await setup(provider);
+      let releaseReport!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseReport = resolve;
+      });
+      let held = false;
+      server.intercept = async ({ req }) => {
+        if (req.method === "REPORT" && !held) {
+          held = true;
+          await gate;
+        }
+        return undefined;
+      };
+      const first = sync();
+      for (let i = 0; i < 100 && !server.requests.some((req) => req.method === "REPORT"); i++) {
+        await Bun.sleep(1);
+      }
+      expect(server.requests.some((req) => req.method === "REPORT")).toBe(true);
+      const second = sync();
+      await Bun.sleep(20);
+      expect(server.requests.filter((req) => req.method === "REPORT")).toHaveLength(1);
+      releaseReport();
+      const [firstStats, secondStats] = await Promise.all([first, second]);
+      expect(firstStats.inserted).toBe(3);
+      expect(secondStats).toEqual({
+        addressBooks: 2,
+        inserted: 0,
+        updated: 0,
+        deleted: 0,
+      });
+      expect((await contactsOf(account.id)).length).toBe(3);
+    });
+
+    test("a stale reset rolls back instead of overwriting a newer token or contact", async () => {
+      const { account, server, sync } = await setup(provider);
+      await sync();
+      await db
+        .update(cardAddressBooks)
+        .set({ syncToken: "http://sabre.io/ns/sync/999" })
+        .where(
+          and(eq(cardAddressBooks.accountId, account.id), eq(cardAddressBooks.href, bookHref)),
+        );
+      let interfered = false;
+      server.intercept = async ({ req }) => {
+        if (req.method === "REPORT" && !interfered) {
+          interfered = true;
+          await db
+            .update(cardAddressBooks)
+            .set({ syncToken: "newer-token" })
+            .where(
+              and(eq(cardAddressBooks.accountId, account.id), eq(cardAddressBooks.href, bookHref)),
+            );
+          await db.insert(contacts).values({
+            provider,
+            accountId: account.id,
+            addressBook: bookHref,
+            externalId: "/addressbooks/AB12345/contacts/newer.vcf",
+            etag: '"newer-1"',
+            uid: "newer",
+            displayName: "Newer Contact",
+            emails: [],
+            phones: [],
+            vcard: vcard(["BEGIN:VCARD", "VERSION:3.0", "UID:newer", "FN:Newer Contact", "END:VCARD"]),
+          });
+        }
+        return undefined;
+      };
+
+      const error = await sync().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(CardDavError);
+      expect((error as CardDavError).message).toContain("changed during sync");
+      const [book] = (await booksOf(account.id)).filter((row) => row.href === bookHref);
+      expect(book!.syncToken).toBe("newer-token");
+      expect(
+        (await contactsOf(account.id)).some((row) => row.displayName === "Newer Contact"),
+      ).toBe(true);
+    });
+
+    test("a first sync does not collide with a book row inserted while it was fetching", async () => {
+      const { account, server, sync } = await setup(provider);
+      let interfered = false;
+      server.intercept = async ({ req }) => {
+        if (req.method === "REPORT" && !interfered) {
+          interfered = true;
+          await db.insert(cardAddressBooks).values({
+            accountId: account.id,
+            href: bookHref,
+            name: "Contacts",
+            syncToken: "newer-token",
+            ctag: "ctag-1",
+          });
+        }
+        return undefined;
+      };
+      const error = await sync().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(CardDavError);
+      expect((error as CardDavError).message).toContain("changed during sync");
+      const books = await booksOf(account.id);
+      expect(books).toHaveLength(1);
+      expect(books[0]?.syncToken).toBe("newer-token");
+      expect(await contactsOf(account.id)).toHaveLength(0);
     });
   });
 }
