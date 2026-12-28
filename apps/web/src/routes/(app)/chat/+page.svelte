@@ -29,7 +29,7 @@
 		'Which approvals are waiting?'
 	];
 
-	const proposalTools = new Set(['create_proposal', 'edit_proposal']);
+	const proposalTools = new Set(['create_proposal', 'edit_proposal', 'draft_mail_reply']);
 
 	let sessionId = $state<string | null>(page.url.searchParams.get('session'));
 	let messages = $state<MessageView[]>([]);

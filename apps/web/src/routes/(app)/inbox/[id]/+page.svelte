@@ -170,8 +170,12 @@
 		replyError = null;
 		acting = true;
 		try {
-			if (JSON.stringify(payload) !== JSON.stringify(original)) await client.approvals.edit({ id, payload });
-			const done = await client.approvals.approve({ id });
+			let updatedAt = draft.updatedAt;
+			if (JSON.stringify(payload) !== JSON.stringify(original)) {
+				const edited = await client.approvals.edit({ id, payload });
+				updatedAt = edited.updatedAt;
+			}
+			const done = await client.approvals.approve({ id, updatedAt });
 			if (done.status === 'executed') {
 				sent = `Sent to ${payload.to.join(', ')}`;
 				toast.success(sent);
