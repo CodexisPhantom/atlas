@@ -41,6 +41,7 @@ describe("chat approval tools", () => {
   test("create, then read it back and list it", async () => {
     const created = await run("create_proposal", draft);
     expect(created).toMatchObject({ ...draft, status: "pending", actor: "chat" });
+    expect(created).not.toHaveProperty("preview");
     expect(await run("get_proposal", { id: created.id })).toMatchObject({ id: created.id });
     const { proposals } = await run("list_proposals", { status: "pending" });
     expect(proposals.map((p: { id: string }) => p.id)).toContain(created.id);

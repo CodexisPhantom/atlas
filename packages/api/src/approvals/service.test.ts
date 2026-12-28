@@ -52,12 +52,16 @@ function proposal(overrides: Partial<NewProposal> = {}) {
   );
 }
 
-function countingExecutor(run: () => Promise<unknown> = async () => ({ sent: true })) {
+function countingExecutor(
+  run: () => Promise<unknown> = async () => ({ sent: true }),
+  auditResult?: (result: unknown) => unknown,
+) {
   const calls: string[] = [];
   const executor: Executor = async (_payload, p) => {
     calls.push(p.id);
     return run();
   };
+  if (auditResult) executor.auditResult = auditResult;
   return { calls, executors: { send_email: executor } };
 }
 
@@ -256,5 +260,59 @@ describe("audit trail", () => {
     const edited = captured.assertAudit({ action: "atlas.PROPOSAL_EDITED" });
     expect(JSON.stringify(edited.changes)).not.toContain("secret");
     expect(JSON.stringify(edited.changes)).toContain("[REDACTED]");
+  });
+
+  test("an execution result is not audited unless the executor declares it", async () => {
+    const p = await proposal();
+    await decide(db, p.id, userId, { event: "approve" });
+    await executeProposal(
+      db,
+      p.id,
+      countingExecutor(async () => ({
+        accepted: ["marie@test.dev"],
+        text: "private body",
+      })).executors,
+    );
+    const executed = captured.assertAudit({
+      action: "atlas.PROPOSAL_EXECUTED",
+      outcome: "success",
+    });
+    expect(executed.changes).toBeUndefined();
+    const serialized = JSON.stringify(executed);
+    expect(serialized).not.toContain("marie@test.dev");
+    expect(serialized).not.toContain("private body");
+  });
+
+  test("auditResult projects the result and redacts content fields", async () => {
+    const p = await proposal();
+    await decide(db, p.id, userId, { event: "approve" });
+    await executeProposal(
+      db,
+      p.id,
+      countingExecutor(
+        async () => ({
+          title: "Groceries",
+          text: "private body",
+          html: "<p>private</p>",
+          body: "private body",
+        }),
+        (result) => result,
+      ).executors,
+    );
+    const executed = captured.assertAudit({
+      action: "atlas.PROPOSAL_EXECUTED",
+      outcome: "success",
+    });
+    expect(executed.changes).toMatchObject({
+      after: {
+        result: {
+          title: "Groceries",
+          text: "[REDACTED]",
+          html: "[REDACTED]",
+          body: "[REDACTED]",
+        },
+      },
+    });
+    expect(JSON.stringify(executed.changes)).not.toContain("private");
   });
 });

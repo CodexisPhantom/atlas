@@ -12,12 +12,17 @@ export type Tool = {
 
 export type ToolContext = { db: Database; userId: string; sessionId: string };
 
-/** One approval-queue action type: its payload shape, queue preview and runner. */
+/** One approval-queue action type: its payload shape, queue preview and executor. */
 export type ProposalType = {
   actionType: string;
   schema: z.ZodType<Record<string, unknown>>;
   preview(payload: Record<string, unknown>): string;
   execute(payload: Record<string, unknown>, proposal: Proposal): Promise<unknown>;
+  /**
+   * Projects the execution result to the fields safe for the PROPOSAL_EXECUTED audit event.
+   * Return undefined to audit no result. Without this hook nothing from the result is audited.
+   */
+  auditResult?(result: unknown): unknown;
 };
 
 /**

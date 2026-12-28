@@ -15,11 +15,15 @@ import {
   type Proposal,
 } from "../approvals/service";
 import { InvalidTransitionError } from "../approvals/state";
-import { createCapabilityRegistry } from "../capabilities";
+import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
 import { protectedProcedure } from "../index";
 
 const id = z.object({ id: z.string() });
 const payload = z.record(z.string(), z.unknown());
+
+function withPreview(registry: CapabilityRegistry, proposal: Proposal) {
+  return { ...proposal, preview: registry.preview(proposal.actionType, proposal.payload) };
+}
 
 /** Maps service errors to API errors. */
 async function guard<T>(run: () => Promise<T>): Promise<T> {
@@ -51,10 +55,7 @@ export const approvalsRouter = {
         encryptionKey: context.encryptionKey,
       });
       const rows = await listProposals(context.db, context.session.user.id, input?.status);
-      return rows.map((proposal) => ({
-        ...proposal,
-        preview: registry.preview(proposal.actionType, proposal.payload),
-      }));
+      return rows.map((proposal) => withPreview(registry, proposal));
     }),
 
   create: protectedProcedure
@@ -81,7 +82,7 @@ export const approvalsRouter = {
             idempotencyKey: input.idempotencyKey ?? crypto.randomUUID(),
           },
           registry,
-        );
+        ).then((proposal) => withPreview(registry, proposal));
       }),
     ),
 
@@ -93,26 +94,39 @@ export const approvalsRouter = {
         encryptionKey: context.encryptionKey,
       });
       await decide(context.db, input.id, context.session.user.id, { event: "approve" });
-      return executeProposal(context.db, input.id, registry.executors());
+      const executed = await executeProposal(context.db, input.id, registry.executors());
+      return withPreview(registry, executed);
     }),
   ),
 
-  reject: protectedProcedure
-    .input(id)
-    .handler(({ context, input }) =>
-      guard(() => decide(context.db, input.id, context.session.user.id, { event: "reject" })),
-    ),
+  reject: protectedProcedure.input(id).handler(({ context, input }) =>
+    guard(async () => {
+      const registry = createCapabilityRegistry({
+        db: context.db,
+        encryptionKey: context.encryptionKey,
+      });
+      const rejected = await decide(context.db, input.id, context.session.user.id, {
+        event: "reject",
+      });
+      return withPreview(registry, rejected);
+    }),
+  ),
 
   edit: protectedProcedure
     .input(id.extend({ summary: z.string().min(1).max(500).optional(), payload }))
     .handler(({ context, input }) =>
-      guard(() =>
-        decide(context.db, input.id, context.session.user.id, {
+      guard(async () => {
+        const registry = createCapabilityRegistry({
+          db: context.db,
+          encryptionKey: context.encryptionKey,
+        });
+        const edited = await decide(context.db, input.id, context.session.user.id, {
           event: "edit",
           summary: input.summary,
           payload: input.payload,
-        }),
-      ),
+        });
+        return withPreview(registry, edited);
+      }),
     ),
 
   /** Streams every change to the caller's proposals over SSE. */
@@ -126,10 +140,7 @@ export const approvalsRouter = {
     });
     for await (const proposal of proposalBus.subscribe("changed", { signal })) {
       if (proposal.userId === context.session.user.id) {
-        yield {
-          ...proposal,
-          preview: registry.preview(proposal.actionType, proposal.payload),
-        };
+        yield withPreview(registry, proposal);
       }
     }
   }),
