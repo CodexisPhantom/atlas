@@ -27,7 +27,7 @@ export type CapabilityOptions = {
 export function createCapabilityRegistry(options: CapabilityOptions) {
   const registry = new CapabilityRegistry();
   registry.register(createMailCapability(options));
-  registry.register(createCalendarCapability());
+  registry.register(createCalendarCapability(options));
   registry.register(createNotesCapability({ db: options.db }));
   registry.register(createTasksCapability({ db: options.db, registry, now: options.now }));
   return registry;

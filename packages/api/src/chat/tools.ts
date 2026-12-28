@@ -50,7 +50,13 @@ const PAYLOAD_HELP =
  * The model can create, list, read and edit proposals. Approving and rejecting stay with
  * the user, so nothing runs without a human decision.
  */
-export function createChatTools({ db, userId, sessionId, registry }: ChatToolContext): Tool[] {
+export function createChatTools({
+  db,
+  userId,
+  sessionId,
+  registry,
+  timeZone,
+}: ChatToolContext): Tool[] {
   const actionTypes = registry.proposalTypes().map((definition) => definition.actionType);
   const actionSchemas = registry.proposalTypes().map((definition) => {
     const schema = z.toJSONSchema(definition.schema);
@@ -185,7 +191,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
       },
     },
   ];
-  const tools = [...core, ...registry.tools({ db, userId, sessionId })];
+  const tools = [...core, ...registry.tools({ db, userId, sessionId, timeZone })];
   const names = new Set<string>();
   for (const tool of tools) {
     const { name } = tool.definition;

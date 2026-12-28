@@ -8,10 +8,12 @@ import { audit } from "evlog";
 import { z } from "zod";
 
 import { createCapabilityRegistry } from "../capabilities";
+import { CALENDAR_UNTRUSTED_RULES } from "../calendar/capability";
 import { runToolLoop, type ChatEvent } from "../chat/loop";
 import { createChatTools } from "../chat/tools";
 import { openChatVault, restoreText, restoreValue, sealChatVault } from "../chat/vault";
 import { metered } from "../metered";
+import { DEFAULT_TIME_ZONE, formatPromptDateTime, resolveTimeZone } from "../time";
 import { protectedProcedure } from "../index";
 
 const SYSTEM_PROMPT =
@@ -20,11 +22,15 @@ const SYSTEM_PROMPT =
   "proposal in the approval queue. You can create, list, read and edit proposals; only the " +
   "user approves or rejects them. Say so when you create or edit one.";
 
-/** The prompt includes the current time so the model can resolve relative dates and weekdays. */
-export function systemPrompt(now: Date = new Date()): string {
+/** The prompt includes the current local time so the model can resolve relative dates and weekdays. */
+export function systemPrompt(now: Date = new Date(), timeZone: string = DEFAULT_TIME_ZONE): string {
+  const zone = resolveTimeZone(timeZone);
   return (
-    `${SYSTEM_PROMPT} The current date and time is ${now.toISOString()}. ` +
-    "Use it to resolve relative dates and weekdays. Calendar times are ISO 8601."
+    `${SYSTEM_PROMPT} The current date and time is ${formatPromptDateTime(now, zone)}. ` +
+    `Use it to resolve relative dates and weekdays in the user's time zone. When a tool takes ` +
+    `a date without a time, it means that date in ${zone}. Calendar times are ISO 8601. ` +
+    `${CALENDAR_UNTRUSTED_RULES} Values replaced by placeholders such as <PERSON_1> stand for ` +
+    "the real value; copy placeholders exactly."
   );
 }
 
@@ -72,8 +78,9 @@ async function loadMessages(db: Database, sessionId: string) {
 export function toHistory(
   messages: Awaited<ReturnType<typeof loadMessages>>,
   now: Date = new Date(),
+  timeZone: string = DEFAULT_TIME_ZONE,
 ): ChatMessage[] {
-  const history: ChatMessage[] = [{ role: "system", content: systemPrompt(now) }];
+  const history: ChatMessage[] = [{ role: "system", content: systemPrompt(now, timeZone) }];
   for (const message of messages) {
     if (message.role === "user") {
       history.push({ role: "user", content: message.content });
@@ -111,11 +118,7 @@ export const chatRouter = {
   listMessages: protectedProcedure
     .input(z.object({ sessionId: z.string() }))
     .handler(async ({ context, input }) => {
-      const session = await assertOwnSession(
-        context.db,
-        input.sessionId,
-        context.session.user.id,
-      );
+      const session = await assertOwnSession(context.db, input.sessionId, context.session.user.id);
       const messages = await loadMessages(context.db, input.sessionId);
       const vault = openChatVault(session.id, session.vault, context.encryptionKey);
       return messages.map((message) => ({
@@ -131,7 +134,13 @@ export const chatRouter = {
 
   /** Streams the reply to one user message over SSE (oRPC event iterator). */
   stream: protectedProcedure
-    .input(z.object({ sessionId: z.string(), content: z.string().trim().min(1).max(20_000) }))
+    .input(
+      z.object({
+        sessionId: z.string(),
+        content: z.string().trim().min(1).max(20_000),
+        timeZone: z.string().max(100).optional(),
+      }),
+    )
     .handler(async function* ({ context, input }): AsyncGenerator<ChatEvent> {
       const { db, ai } = context;
       const session = await assertOwnSession(db, input.sessionId, context.session.user.id);
@@ -143,7 +152,8 @@ export const chatRouter = {
       await db
         .insert(chatMessages)
         .values({ sessionId: input.sessionId, role: "user", content: input.content });
-      const history = toHistory(await loadMessages(db, input.sessionId));
+      const timeZone = resolveTimeZone(input.timeZone);
+      const history = toHistory(await loadMessages(db, input.sessionId), new Date(), timeZone);
 
       const vault = openChatVault(session.id, session.vault, context.encryptionKey);
       const sealedBefore = JSON.stringify(vault.toJSON());
@@ -165,6 +175,7 @@ export const chatRouter = {
             userId: context.session.user.id,
             sessionId: input.sessionId,
             registry,
+            timeZone,
           }),
           async saveAssistant(content, toolResults, rawContent) {
             const [message] = await db

@@ -1,10 +1,35 @@
 import type { Database } from "@atlas/db";
 import { calAccounts, calCalendars, calEvents } from "@atlas/db/schema/calendar";
-import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, lt, lte, or, sql } from "drizzle-orm";
+
+import {
+  addDaysToKey,
+  calendarDateToInstant,
+  dateKeyToUtcMidnight,
+  resolveTimeZone,
+  toDateKey,
+} from "../time";
 
 export const DEFAULT_CALENDAR_EVENT_LIMIT = 500;
 
-export type CalendarEventRange = { start: Date; end: Date };
+export type CalendarEventRange = {
+  /** Instant where the range starts, inclusive. */
+  start: Date;
+  /** Instant where the range ends, exclusive. */
+  end: Date;
+  /**
+   * Local calendar date of the start bound, `YYYY-MM-DD`. Derived from `start` and
+   * `timeZone` when omitted.
+   */
+  startDate?: string;
+  /**
+   * Exclusive local calendar date of the end bound, `YYYY-MM-DD`. Derived from `end` and
+   * `timeZone` when omitted.
+   */
+  endDate?: string;
+  /** IANA time zone used for date-only bounds and all-day events. Defaults to UTC. */
+  timeZone?: string;
+};
 
 export type CalendarEventSummary = {
   id: string;
@@ -38,14 +63,18 @@ function isCalendarDate(year: number, month: number, day: number): boolean {
   );
 }
 
-function parseInstant(value: unknown): Date | null {
+function parseBound(
+  value: unknown,
+  timeZone: string,
+): { instant: Date; dateOnly: string | null } | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
   const date = ISO_DATE.exec(text);
   if (date) {
     const [year, month, day] = [Number(date[1]), Number(date[2]), Number(date[3])];
     if (!isCalendarDate(year, month, day)) return null;
-    return new Date(Date.UTC(year, month - 1, day));
+    const key = `${date[1]}-${date[2]}-${date[3]}`;
+    return { instant: calendarDateToInstant(key, timeZone), dateOnly: key };
   }
   const dateTime = ISO_DATE_TIME.exec(text);
   if (!dateTime) return null;
@@ -58,29 +87,46 @@ function parseInstant(value: unknown): Date | null {
   if (!isCalendarDate(year, month, day)) return null;
   if (hour > 23 || minute > 59 || second > 59) return null;
   const parsed = new Date(text);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  return Number.isNaN(parsed.getTime()) ? null : { instant: parsed, dateOnly: null };
 }
 
 const RANGE_FORMAT =
   "an ISO 8601 date (for example 2026-11-12) or date-time with a time zone (for example 2026-11-12T00:00:00Z)";
 
-/** Parses a half-open period `[start, end)`. Date-only values are UTC midnight. */
+/**
+ * Parses a half-open period `[start, end)`. Date-only values are local midnight in
+ * `timeZone`, which defaults to UTC.
+ */
 export function parseCalendarEventRange(
   start: unknown,
   end: unknown,
+  timeZone?: string,
 ): CalendarEventRange | { error: string } {
-  const from = parseInstant(start);
+  const zone = resolveTimeZone(timeZone);
+  const from = parseBound(start, zone);
   if (!from) return { error: `start must be ${RANGE_FORMAT}` };
-  const to = parseInstant(end);
+  const to = parseBound(end, zone);
   if (!to) return { error: `end must be ${RANGE_FORMAT}` };
-  if (to.getTime() <= from.getTime()) return { error: "end must be after start" };
-  return { start: from, end: to };
+  if (to.instant.getTime() <= from.instant.getTime()) return { error: "end must be after start" };
+  const startDate = from.dateOnly ?? toDateKey(from.instant, zone);
+  const lastDate = toDateKey(new Date(to.instant.getTime() - 1), zone);
+  return {
+    start: from.instant,
+    end: to.instant,
+    startDate,
+    endDate: addDaysToKey(lastDate, 1),
+    timeZone: zone,
+  };
 }
 
 /**
  * Events mirrored from the caller's calendars that overlap `[range.start, range.end)`.
- * Reads Postgres only: synced events are already expanded per occurrence. Cancelled events
- * are omitted. The calendar join enforces ownership, so another user's events never appear.
+ * Date-only bounds in `range` are local dates in `range.timeZone`. All-day events are
+ * matched against floating calendar dates, timed events against instants, and zero-duration
+ * events match by their start. Reads Postgres only: synced events are already expanded per
+ * occurrence. Cancelled events are omitted. Events from disabled accounts stay visible,
+ * matching the mail mirror and the Connectors page. The calendar join enforces ownership, so
+ * another user's events never appear.
  */
 export async function listCalendarEvents(
   db: Database,
@@ -92,6 +138,20 @@ export async function listCalendarEvents(
     Math.max(options.limit ?? DEFAULT_CALENDAR_EVENT_LIMIT, 1),
     DEFAULT_CALENDAR_EVENT_LIMIT,
   );
+  const timeZone = resolveTimeZone(range.timeZone);
+  const startDate = range.startDate ?? toDateKey(range.start, timeZone);
+  const endDate =
+    range.endDate ?? addDaysToKey(toDateKey(new Date(range.end.getTime() - 1), timeZone), 1);
+  const allDayStart = dateKeyToUtcMidnight(startDate);
+  const allDayEnd = dateKeyToUtcMidnight(endDate);
+  const overlaps = (from: Date, to: Date) =>
+    and(
+      lt(calEvents.start, to),
+      or(
+        gt(calEvents.end, from),
+        and(lte(calEvents.end, calEvents.start), gte(calEvents.start, from)),
+      ),
+    );
   const rows = await db
     .select({
       id: calEvents.id,
@@ -118,9 +178,11 @@ export async function listCalendarEvents(
     .where(
       and(
         eq(calAccounts.userId, userId),
-        lt(calEvents.start, range.end),
-        gt(calEvents.end, range.start),
         sql`(${calEvents.status} is null or upper(${calEvents.status}) <> 'CANCELLED')`,
+        or(
+          and(eq(calEvents.allDay, false), overlaps(range.start, range.end)),
+          and(eq(calEvents.allDay, true), overlaps(allDayStart, allDayEnd)),
+        ),
       ),
     )
     .orderBy(asc(calEvents.start), asc(calEvents.end), asc(calEvents.id))
