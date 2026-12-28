@@ -39,7 +39,7 @@
 	let editing = $state<{ id: string; summary: string; payload: string } | null>(null);
 	let editError = $state<string | null>(null);
 	let rejecting = $state<string | null>(null);
-	let approving = $state<string | null>(null);
+	let approving = $state<{ id: string; updatedAt: Proposal['updatedAt'] } | null>(null);
 	let liveError = $state<string | null>(null);
 	let copied = $state<string | null>(null);
 	let expanded = $state<Record<string, boolean>>({});
@@ -70,8 +70,15 @@
 					? 'outline'
 					: 'destructive';
 
+	const actionLabels: Record<string, string> = {
+		send_email: 'Send email',
+		create_task: 'Create task',
+		prioritize_task: 'Prioritize task',
+		set_task_due_date: 'Set due date',
+		complete_task: 'Complete task'
+	};
 	const actionLabel = (actionType: string) =>
-		actionType === 'send_email' ? 'Send email' : actionType.replaceAll('_', ' ');
+		actionLabels[actionType] ?? actionType.replaceAll('_', ' ');
 
 	function upsert(list: Proposal[], proposal: Proposal): Proposal[] {
 		const index = list.findIndex((p) => p.id === proposal.id);
@@ -97,19 +104,20 @@
 		return () => controller.abort();
 	});
 
-	function approve(id: string) {
-		approveMutation.mutate({ id });
+	function approve(proposal: Pick<Proposal, 'id' | 'updatedAt'>) {
+		approveMutation.mutate({ id: proposal.id, updatedAt: proposal.updatedAt });
 	}
 
 	function onApproveClick(proposal: Proposal) {
-		if (proposal.actionType === 'send_email') approving = proposal.id;
-		else approve(proposal.id);
+		if (proposal.actionType === 'send_email') {
+			approving = { id: proposal.id, updatedAt: proposal.updatedAt };
+		} else approve(proposal);
 	}
 
 	function confirmApprove() {
-		const id = approving;
+		const proposal = approving;
 		approving = null;
-		if (id) approve(id);
+		if (proposal) approve(proposal);
 	}
 
 	function reject() {

@@ -12,6 +12,8 @@ export const chatSessions = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     title: text("title"),
+    /** AES-GCM sealed pseudonymization vault for mail values shown in this session. */
+    vault: text("vault"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [index("chat_sessions_userId_idx").on(table.userId)],

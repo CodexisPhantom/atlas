@@ -11,14 +11,17 @@ import {
   type Proposal,
   UnknownProposalTypeError,
 } from "../approvals/service";
-import { prepareEmail } from "../mail/capability";
+import { prepareEmail } from "../mail/proposal";
+import { hasUnresolvedPlaceholder } from "../mail/instructions";
 
 export type { Tool } from "../capabilities/types";
 
 export type ChatToolContext = ToolContext & { registry: CapabilityRegistry };
 
 /** What the model sees of a proposal. */
-function view(proposal: Proposal) {
+async function view(registry: CapabilityRegistry, proposal: Proposal) {
+  const custom = await registry.modelView(proposal);
+  if (custom !== undefined) return custom;
   const { id, actionType, summary, payload, status, actor, result, error, createdAt } = proposal;
   return {
     id,
@@ -48,12 +51,26 @@ const PAYLOAD_HELP =
  * The model can create, list, read and edit proposals. Approving and rejecting stay with
  * the user, so nothing runs without a human decision.
  */
-export function createChatTools({ db, userId, sessionId, registry }: ChatToolContext): Tool[] {
+export function createChatTools({
+  db,
+  userId,
+  sessionId,
+  registry,
+  timeZone,
+}: ChatToolContext): Tool[] {
   const actionTypes = registry.proposalTypes().map((definition) => definition.actionType);
   const actionSchemas = registry.proposalTypes().map((definition) => {
     const schema = z.toJSONSchema(definition.schema);
     return `${definition.actionType}: ${JSON.stringify(schema)}`;
   });
+  async function preparePayload(
+    actionType: string,
+    payload: Record<string, unknown>,
+  ): Promise<{ payload: Record<string, unknown> } | { error: string }> {
+    const definition = registry.proposalType(actionType);
+    if (!definition?.prepare) return { payload };
+    return definition.prepare(payload, { db, userId });
+  }
   const core: Tool[] = [
     {
       definition: {
@@ -82,9 +99,16 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         if (!actionType || !summary) return { error: "actionType and summary must be strings" };
         let payload = asObject(args.payload) ?? {};
         if (actionType === "send_email") {
+          if (hasUnresolvedPlaceholder(summary)) {
+            return { error: "The summary contains an unresolved placeholder." };
+          }
           const email = await prepareEmail(db, userId, payload);
           if ("error" in email) return email;
           payload = email.payload;
+        } else {
+          const prepared = await preparePayload(actionType, payload);
+          if ("error" in prepared) return prepared;
+          payload = prepared.payload;
         }
         try {
           const proposal = await createProposal(
@@ -100,7 +124,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
             },
             registry,
           );
-          return view(proposal);
+          return await view(registry, proposal);
         } catch (error) {
           if (error instanceof UnknownProposalTypeError) return { error: error.message };
           throw error;
@@ -123,7 +147,11 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
       async run(args) {
         const status = proposalStatuses.find((candidate) => candidate === args.status);
         const rows = await listProposals(db, userId, status);
-        return { proposals: rows.slice(0, 50).map((proposal) => view(proposal)) };
+        return {
+          proposals: await Promise.all(
+            rows.slice(0, 50).map((proposal) => view(registry, proposal)),
+          ),
+        };
       },
     },
     {
@@ -139,7 +167,7 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
       async run(args) {
         const id = asString(args.id);
         if (!id) return { error: "id must be a string" };
-        return view(await getProposal(db, id, userId, "chat"));
+        return await view(registry, await getProposal(db, id, userId, "chat"));
       },
     },
     {
@@ -167,16 +195,29 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         const summary = asString(args.summary);
         let payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
-        if (payload && (await getProposal(db, id, userId, "chat")).actionType === "send_email") {
-          const email = await prepareEmail(db, userId, payload);
-          if ("error" in email) return email;
-          payload = email.payload;
+        const existing = await getProposal(db, id, userId, "chat");
+        if (existing.actionType === "send_email") {
+          if (summary && hasUnresolvedPlaceholder(summary)) {
+            return { error: "The summary contains an unresolved placeholder." };
+          }
+          if (payload) {
+            const email = await prepareEmail(db, userId, payload);
+            if ("error" in email) return email;
+            payload = email.payload;
+          }
+        } else if (payload) {
+          const prepared = await preparePayload(existing.actionType, payload);
+          if ("error" in prepared) return prepared;
+          payload = prepared.payload;
         }
-        return view(await decide(db, id, userId, { event: "edit", summary, payload }, "chat"));
+        return await view(
+          registry,
+          await decide(db, id, userId, { event: "edit", summary, payload }, "chat"),
+        );
       },
     },
   ];
-  const tools = [...core, ...registry.tools({ db, userId, sessionId })];
+  const tools = [...core, ...registry.tools({ db, userId, sessionId, timeZone })];
   const names = new Set<string>();
   for (const tool of tools) {
     const { name } = tool.definition;

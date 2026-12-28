@@ -1,18 +1,20 @@
 import type { AIProvider } from "@atlas/ai";
 import type { Database } from "@atlas/db";
 import { encryptSecret } from "@atlas/db/secret";
-import { mailMessages, mailThreads } from "@atlas/db/schema/mail";
-import { PRIVACY_RULES, pseudonymize, restore, UNTRUSTED_RULES } from "@atlas/privacy";
-import { asc, eq } from "drizzle-orm";
+import { mailThreads } from "@atlas/db/schema/mail";
+import { PRIVACY_RULES, restore, UNTRUSTED_RULES, type Vault } from "@atlas/privacy";
+import { eq } from "drizzle-orm";
 
 import { createProposal, type Proposal } from "../approvals/service";
-import { createCapabilityRegistry } from "../capabilities";
+import { CapabilityRegistry } from "../capabilities/registry";
+import { SafeToolError } from "../errors";
 import { getThread } from "./inbox";
+import { frameToolInstructions, prepareDraftInstructions } from "./instructions";
 import type { MailPrivacyConfig } from "./privacy-config";
+import { sendEmailType } from "./proposal";
 import {
   ask,
   headersPrompt,
-  maskOptions,
   MAX_MESSAGES,
   openVault,
   pseudonymizedPrompt,
@@ -31,6 +33,11 @@ export type DraftOptions = {
   privacy: MailPrivacyConfig;
   /** App ENCRYPTION_KEY, seals the per-thread vault. */
   key: Uint8Array;
+  actor?: Proposal["actor"];
+  /** Replaying the same chat tool call maps to the same proposal. */
+  idempotencyKey?: string;
+  /** Session vault when called from chat, so placeholders translate without plaintext. */
+  sessionVault?: Vault;
 };
 
 const lengthGuide = {
@@ -69,33 +76,48 @@ export async function draftReply(
   ai: AIProvider,
   userId: string,
   threadId: string,
-  { tone, length, instructions, privacy, key }: DraftOptions,
+  {
+    tone,
+    length,
+    instructions,
+    privacy,
+    key,
+    actor = "user",
+    idempotencyKey,
+    sessionVault,
+  }: DraftOptions,
 ): Promise<Proposal> {
   const detail = await getThread(db, userId, threadId);
-  const [thread] = await db.select().from(mailThreads).where(eq(mailThreads.id, threadId));
-  const messages = await db
-    .select()
-    .from(mailMessages)
-    .where(eq(mailMessages.threadId, threadId))
-    .orderBy(asc(mailMessages.date), asc(mailMessages.uid));
+  const [threadRow] = await db
+    .select({ vault: mailThreads.vault })
+    .from(mailThreads)
+    .where(eq(mailThreads.id, threadId));
+  const messages = detail.messages;
   const last = messages.at(-1);
-  if (!thread || !last) throw new Error("Thread has no message to reply to");
+  if (!last) throw new SafeToolError("Thread has no message to reply to");
   const recent = messages.slice(-MAX_MESSAGES);
+  const thread = { id: threadId, subject: detail.subject, vault: threadRow?.vault ?? null };
 
   let prompt: string;
   let vault;
   if (privacy.content === "headers") {
     prompt = headersPrompt(thread.subject, recent);
-    if (instructions) prompt += `\n\nUser instructions: ${instructions}`;
+    if (instructions) {
+      if (sessionVault && !restore(instructions, sessionVault).ok) {
+        throw new SafeToolError("The instructions used a placeholder that was never given");
+      }
+      prompt += frameToolInstructions(instructions);
+    }
   } else {
     vault = openVault(thread, key);
     prompt = await pseudonymizedPrompt(thread.subject, recent, vault, privacy);
     if (instructions) {
-      const masked = await pseudonymize({ body: instructions }, vault, {
-        ...maskOptions(privacy),
-        clean: false,
+      const prepared = await prepareDraftInstructions(instructions, {
+        privacy,
+        targetVault: vault,
+        sourceVault: sessionVault,
       });
-      prompt += `\n\nUser instructions: ${masked.text}`;
+      prompt += frameToolInstructions(prepared);
     }
   }
 
@@ -104,38 +126,38 @@ export async function draftReply(
       metered(ai, db, userId, "draft"),
       systemFor({ tone, length, privacy }),
       prompt,
-      `mail:${threadId}`,
+      `mail:${threadId}:draft`,
     )
   ).trim();
   if (vault) {
     const restored = restore(text, vault);
-    if (!restored.ok) throw new Error("The model used a placeholder it was never given");
+    if (!restored.ok) throw new SafeToolError("The model used a placeholder it was never given");
     text = restored.text;
     await db
       .update(mailThreads)
       .set({ vault: encryptSecret(JSON.stringify(vault.toJSON()), key, vaultAad(threadId)) })
       .where(eq(mailThreads.id, threadId));
   }
-  if (!text) throw new Error("The model returned an empty reply");
+  if (!text) throw new SafeToolError("The model returned an empty reply");
 
   const sender = last.from[0];
   // The user's own message last: answer the people it was sent to.
   const own = sender?.address?.toLowerCase() === detail.accountEmail.toLowerCase();
   const to = own ? addresses(last.to) : addresses(last.from);
-  if (to.length === 0) throw new Error("The last message has no address to reply to");
+  if (to.length === 0) throw new SafeToolError("The last message has no address to reply to");
   const subject = replySubject(thread.subject ?? last.subject ?? "");
 
   return createProposal(
     db,
     {
       userId,
-      actor: "user",
+      actor,
       actionType: "send_email",
       summary: `Reply to ${own ? to[0] : (sender?.name ?? sender?.address)}: ${subject}`.slice(
         0,
         500,
       ),
-      idempotencyKey: `send_email:${threadId}:${crypto.randomUUID()}`,
+      idempotencyKey: idempotencyKey ?? `send_email:${threadId}:${crypto.randomUUID()}`,
       payload: {
         accountId: detail.accountId,
         threadId,
@@ -148,6 +170,8 @@ export async function draftReply(
         references: [last.inReplyTo, last.messageId].flatMap((id) => id ?? []),
       },
     },
-    createCapabilityRegistry({ db, encryptionKey: key }),
+    new CapabilityRegistry([
+      { name: "mail", proposalTypes: [sendEmailType({ db, encryptionKey: key })] },
+    ]),
   );
 }

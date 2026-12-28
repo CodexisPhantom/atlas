@@ -73,9 +73,58 @@ describe("approvals router", () => {
     );
     const approved = await call(
       approvalsRouter.approve,
-      { id: created.id },
+      { id: created.id, updatedAt: created.updatedAt },
       { context: context(), path: ["approvals", "approve"] },
     );
     expect(approved).toMatchObject({ status: "failed", preview: "To: not-an-email" });
+  });
+
+  test("approve refuses a stale updatedAt after an edit", async () => {
+    const created = await call(
+      approvalsRouter.create,
+      { actionType: "send_email", summary: "Email", payload: { to: "m@x.y" } },
+      { context: context(), path: ["approvals", "create"] },
+    );
+    const edited = await call(
+      approvalsRouter.edit,
+      { id: created.id, payload: { to: "not-an-email", subject: "Changed" } },
+      { context: context(), path: ["approvals", "edit"] },
+    );
+    await expect(
+      call(
+        approvalsRouter.approve,
+        { id: created.id, updatedAt: created.updatedAt },
+        { context: context(), path: ["approvals", "approve"] },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const approved = await call(
+      approvalsRouter.approve,
+      { id: created.id, updatedAt: edited.updatedAt },
+      { context: context(), path: ["approvals", "approve"] },
+    );
+    expect(approved).toMatchObject({ status: "failed", preview: "To: not-an-email\nSubject: Changed" });
+  });
+
+  test("a proposal cannot be approved twice", async () => {
+    const created = await call(
+      approvalsRouter.create,
+      { actionType: "send_email", summary: "Double", payload: { to: "not-an-email" } },
+      { context: context(), path: ["approvals", "create"] },
+    );
+    const approved = await call(
+      approvalsRouter.approve,
+      { id: created.id, updatedAt: created.updatedAt },
+      { context: context(), path: ["approvals", "approve"] },
+    );
+    expect(approved.status).toBe("failed");
+    for (const updatedAt of [created.updatedAt, approved.updatedAt]) {
+      await expect(
+        call(
+          approvalsRouter.approve,
+          { id: created.id, updatedAt },
+          { context: context(), path: ["approvals", "approve"] },
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    }
   });
 });

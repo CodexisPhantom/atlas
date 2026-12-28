@@ -13,6 +13,7 @@ import {
   setCalendarPassword,
 } from "../calendar/accounts";
 import { calendarErrorMessage } from "../calendar/connector";
+import { listCalendarEvents, parseCalendarEventRange } from "../calendar/events";
 import { CalendarNotFoundError, syncCalendarAccount } from "../calendar/sync";
 import { protectedProcedure } from "../index";
 
@@ -42,6 +43,21 @@ export const calendarRouter = {
   accounts: protectedProcedure.handler(({ context }) =>
     listCalendarAccounts(context.db, context.session.user.id),
   ),
+
+  /** Events mirrored from the caller's calendars in `[start, end)`, oldest first. */
+  events: protectedProcedure
+    .input(
+      z.object({
+        start: z.string().min(1).max(64),
+        end: z.string().min(1).max(64),
+        timeZone: z.string().max(100).optional(),
+      }),
+    )
+    .handler(({ context, input }) => {
+      const range = parseCalendarEventRange(input.start, input.end, input.timeZone);
+      if ("error" in range) throw new ORPCError("BAD_REQUEST", { message: range.error });
+      return listCalendarEvents(context.db, context.session.user.id, range);
+    }),
 
   /** Stores the account with its encrypted app password, then checks the login. */
   addAccount: protectedProcedure

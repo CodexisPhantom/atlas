@@ -9,6 +9,7 @@ import {
   timestamp,
   unique,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 import { user } from "./auth";
 
@@ -129,6 +130,7 @@ export const calEvents = pgTable(
     unique("cal_events_calendar_external_uq").on(table.calendarId, table.externalId),
     index("cal_events_account_start_idx").on(table.accountId, table.start),
     index("cal_events_calendar_start_idx").on(table.calendarId, table.start),
+    index("cal_events_organizer_email_idx").on(sql`atlas_normalize_email(organizer ->> 'email')`),
     foreignKey({
       columns: [table.accountId, table.calendarId],
       foreignColumns: [calCalendars.accountId, calCalendars.id],
@@ -153,7 +155,10 @@ export const calEventAttendees = pgTable(
     /** iCalendar PARTSTAT: NEEDS-ACTION, ACCEPTED, DECLINED, TENTATIVE. */
     status: text("status"),
   },
-  (table) => [index("cal_event_attendees_eventId_idx").on(table.eventId)],
+  (table) => [
+    index("cal_event_attendees_eventId_idx").on(table.eventId),
+    index("cal_event_attendees_email_idx").on(sql`atlas_normalize_email(email)`),
+  ],
 );
 
 /**

@@ -1,5 +1,7 @@
 import type { ProposalStatus } from "@atlas/db/schema/proposals";
 
+import { SafeToolError } from "../errors";
+
 export type ProposalEvent = "approve" | "reject" | "edit" | "execute" | "fail";
 
 const transitions: Record<ProposalStatus, Partial<Record<ProposalEvent, ProposalStatus>>> = {
@@ -11,7 +13,7 @@ const transitions: Record<ProposalStatus, Partial<Record<ProposalEvent, Proposal
   failed: {},
 };
 
-export class InvalidTransitionError extends Error {
+export class InvalidTransitionError extends SafeToolError {
   constructor(
     readonly from: ProposalStatus,
     readonly event: ProposalEvent,

@@ -6,6 +6,7 @@
 	import FileTextIcon from 'phosphor-svelte/lib/FileText';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import WrenchIcon from 'phosphor-svelte/lib/Wrench';
+	import { resolveTimeZone } from '@atlas/api/time';
 	import * as Attachment from '#lib/components/ui/attachment/index.js';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -29,7 +30,8 @@
 		'Which approvals are waiting?'
 	];
 
-	const proposalTools = new Set(['create_proposal', 'edit_proposal']);
+	const proposalTools = new Set(['create_proposal', 'edit_proposal', 'draft_mail_reply']);
+	const timeZone = resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 	let sessionId = $state<string | null>(page.url.searchParams.get('session'));
 	let messages = $state<MessageView[]>([]);
@@ -96,7 +98,7 @@
 			if (appendUser) messages.push({ id: nextId++, role: 'user', content, toolCalls: [] });
 			messages.push({ id: nextId++, role: 'assistant', content: '', toolCalls: [] });
 			const reply = messages[messages.length - 1]!;
-			for await (const chunk of await client.chat.stream({ sessionId, content })) {
+			for await (const chunk of await client.chat.stream({ sessionId, content, timeZone })) {
 				if (chunk.type === 'text') reply.content += chunk.delta;
 				else if (chunk.type === 'tool_call')
 					reply.toolCalls.push({

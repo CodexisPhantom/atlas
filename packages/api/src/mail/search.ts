@@ -65,7 +65,7 @@ export async function searchMail(
   db: Database,
   embedder: Embedder | null,
   userId: string,
-  opts: { query: string; accountId?: string; limit: number },
+  opts: { query: string; accountId?: string; limit: number; headersOnly?: boolean },
 ): Promise<SearchResult[]> {
   const q = opts.query.trim();
   if (!q) return [];
@@ -76,20 +76,26 @@ export async function searchMail(
   );
 
   const tsquery = sql`websearch_to_tsquery('simple', ${q})`;
+  const searchVector = opts.headersOnly
+    ? sql`to_tsvector('simple', coalesce(${mailMessages.subject}, ''))`
+    : sql`${mailMessages.search}`;
+  const headlineSource = opts.headersOnly
+    ? sql`coalesce(${mailMessages.subject}, '')`
+    : sql`coalesce(nullif(${mailMessages.bodyText}, ''), ${mailMessages.subject}, '')`;
   const fts = await db
     .select({
       id: mailMessages.id,
       threadId: mailMessages.threadId,
-      highlight: sql<string>`ts_headline('simple', coalesce(nullif(${mailMessages.bodyText}, ''), ${mailMessages.subject}, ''), ${tsquery}, 'StartSel=«, StopSel=», MaxWords=30, MinWords=10')`,
+      highlight: sql<string>`ts_headline('simple', ${headlineSource}, ${tsquery}, 'StartSel=«, StopSel=», MaxWords=30, MinWords=10')`,
     })
     .from(mailMessages)
     .innerJoin(mailAccounts, eq(mailAccounts.id, mailMessages.accountId))
-    .where(and(scope, sql`${mailMessages.search} @@ ${tsquery}`))
-    .orderBy(sql`ts_rank(${mailMessages.search}, ${tsquery}) desc`, desc(mailMessages.id))
+    .where(and(scope, sql`${searchVector} @@ ${tsquery}`))
+    .orderBy(sql`ts_rank(${searchVector}, ${tsquery}) desc`, desc(mailMessages.id))
     .limit(pool);
 
   let semantic: { id: string; threadId: string; snippet: string | null }[] = [];
-  if (embedder) {
+  if (embedder && !opts.headersOnly) {
     try {
       const [vector] = await embedder.embed([q]);
       if (vector) {

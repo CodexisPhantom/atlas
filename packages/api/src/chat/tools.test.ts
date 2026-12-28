@@ -21,12 +21,12 @@ beforeAll(async () => {
   db = await createTestDb(userId);
   registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
   registry.register({
-    name: "test_tasks",
+    name: "test_notes",
     proposalTypes: [
       {
-        actionType: "create_task",
+        actionType: "fake_create_note",
         schema: z.object({ to: z.string() }),
-        preview: () => "Task",
+        preview: () => "Note",
         async execute() {},
       },
     ],
@@ -39,15 +39,33 @@ function run(name: string, args: Record<string, unknown>) {
   return tools[name]!.run(args, { id: `call-${++calls}`, name, arguments: args }) as Promise<any>;
 }
 
-const draft = { actionType: "create_task", summary: "Call Marie", payload: { to: "m@x.y" } };
+const draft = {
+  actionType: "fake_create_note",
+  summary: "Call Marie",
+  payload: { to: "m@x.y" },
+};
 
 describe("chat approval tools", () => {
-  test("the model can only create, list, read and edit", () => {
+  test("exposes the approval tools and the registered capabilities' tools", () => {
     expect(Object.keys(tools).sort()).toEqual([
+      "complete_task",
       "create_proposal",
+      "create_task",
+      "draft_mail_reply",
       "edit_proposal",
       "get_proposal",
+      "link_note",
+      "list_events",
+      "list_mail_threads",
       "list_proposals",
+      "list_tasks",
+      "prioritize_task",
+      "propose_note",
+      "read_mail_thread",
+      "search_mail",
+      "search_notes",
+      "set_task_due_date",
+      "summarize_mail_thread",
     ]);
   });
 
@@ -115,7 +133,13 @@ describe("chat email proposals", () => {
   test("the only account is used", async () => {
     const { id } = await connect("me@x.com");
     const created = await email({ ...mail, accountId: "made-up" });
-    expect(created.payload).toEqual({ ...mail, accountId: id, from: "me@x.com" });
+    expect(created.payload).toMatchObject({
+      accountId: id,
+      subject: "Friday",
+    });
+    expect(created.payload).not.toHaveProperty("text");
+    expect(created.payload.from).toMatch(/^<EMAIL_\d+>$/);
+    expect(created.payload.to).toEqual([expect.stringMatching(/^<EMAIL_\d+>$/)]);
   });
 
   test("an invalid payload reports every field and proposes nothing", async () => {
@@ -132,7 +156,8 @@ describe("chat email proposals", () => {
     expect(error).toContain("me@x.com, work@x.com");
     expect((await email({ ...mail, from: "nobody@x.com" })).error).toContain("me@x.com");
     const created = await email({ ...mail, from: "Work@x.com" });
-    expect(created.payload).toMatchObject({ accountId: second.id, from: "work@x.com" });
+    expect(created.payload.accountId).toBe(second.id);
+    expect(created.payload.from).toMatch(/^<EMAIL_\d+>$/);
   });
 
   test("an edit is checked the same way", async () => {
@@ -141,9 +166,9 @@ describe("chat email proposals", () => {
     expect(bad.error).toContain("me@x.com, work@x.com");
     const edited = await run("edit_proposal", {
       id: created.id,
-      payload: { ...created.payload, from: "work@x.com" },
+      payload: { ...mail, from: "work@x.com" },
     });
-    expect(edited.payload).toMatchObject({ from: "work@x.com" });
+    expect(edited.payload.from).toMatch(/^<EMAIL_\d+>$/);
     expect(edited.payload.accountId).not.toBe(created.payload.accountId);
   });
 });

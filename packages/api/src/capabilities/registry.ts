@@ -1,4 +1,4 @@
-import type { Executor } from "../approvals/service";
+import type { Executor, Proposal } from "../approvals/service";
 import type { Capability, ProposalType, Tool, ToolContext } from "./types";
 
 /** One registry per request: every capability registers its tools and proposal types here. */
@@ -40,8 +40,14 @@ export class CapabilityRegistry {
     return definition.preview(payload);
   }
 
+  modelView(proposal: Proposal): unknown | Promise<unknown> | undefined {
+    return this.#proposalTypes.get(proposal.actionType)?.modelView?.(proposal);
+  }
+
   tools(context: ToolContext): Tool[] {
-    return this.#capabilities.flatMap((capability) => capability.tools?.(context) ?? []);
+    return this.#capabilities.flatMap(
+      (capability) => capability.tools?.({ ...context, registry: this }) ?? [],
+    );
   }
 
   executors(): Record<string, Executor> {

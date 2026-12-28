@@ -74,9 +74,13 @@ const party = (p?: MailParty) =>
   p ? (p.name ? `${p.name} <${p.address ?? ""}>` : (p.address ?? "")) : "unknown";
 
 export type Message = typeof mailMessages.$inferSelect;
+export type PromptMessage = Pick<
+  Message,
+  "date" | "labels" | "from" | "to" | "cc" | "bodyText" | "subject"
+> & { snippet?: string | null };
 
 /** Headers only: sender, subject, date and labels. No body, snippet, flags or attachments. */
-export function headersPrompt(threadSubject: string | null, messages: Message[]): string {
+export function headersPrompt(threadSubject: string | null, messages: PromptMessage[]): string {
   return fit(
     messages.map((m) =>
       wrapEmail(
@@ -88,7 +92,7 @@ export function headersPrompt(threadSubject: string | null, messages: Message[])
 }
 
 /** Cuts to `max` characters (-1: no cut) without leaving half a placeholder such as `<PHONE_`. */
-function cut(text: string, max: number): string {
+export function cut(text: string, max: number): string {
   let out = text.replace(/\s+/g, " ").trim();
   if (max < 0) return out;
   out = out.slice(0, max);
@@ -122,7 +126,7 @@ export const maskOptions = (privacy: MailPrivacyConfig) => ({
  */
 export async function pseudonymizedPrompt(
   threadSubject: string | null,
-  messages: Message[],
+  messages: PromptMessage[],
   vault: Vault,
   privacy: MailPrivacyConfig,
 ): Promise<string> {
@@ -229,12 +233,12 @@ export async function triageThread(
     let summary: string | null;
     let sealedVault: string | undefined;
     if (privacy.content === "headers") {
-      result = parseVerdict(await ask(model, systemFor(privacy), headersPrompt(thread.subject, recent), `mail:${threadId}`));
+      result = parseVerdict(await ask(model, systemFor(privacy), headersPrompt(thread.subject, recent), `mail:${threadId}:triage`));
       summary = result.summary;
     } else {
       const vault = openVault(thread, key);
       const prompt = await pseudonymizedPrompt(thread.subject, recent, vault, privacy);
-      result = parseVerdict(await ask(model, systemFor(privacy), prompt, `mail:${threadId}`));
+      result = parseVerdict(await ask(model, systemFor(privacy), prompt, `mail:${threadId}:triage`));
       // Real values go back locally. A placeholder the vault does not know was invented by the
       // model: keep category and score but drop the summary, rather than store a sentence
       // with a hole or a made-up value.
