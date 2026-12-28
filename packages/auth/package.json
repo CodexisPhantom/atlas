@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@atlas/db": "workspace:*",
-    "@better-auth/drizzle-adapter": "1.7.15",
+    "@better-auth/drizzle-adapter": "1.7.16",
     "better-auth": "catalog:",
     "drizzle-orm": "catalog:",
     "evlog": "catalog:",

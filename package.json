@@ -14,7 +14,7 @@
       "@orpc/server": "^1.16.6",
       "@orpc/openapi": "^1.16.6",
       "@orpc/zod": "^1.16.6",
-      "better-auth": "1.7.15",
+      "better-auth": "1.7.16",
       "evlog": "^2.37.1",
       "@orpc/client": "^1.16.6",
       "drizzle-orm": "1.0.0-rc.4",
@@ -65,6 +65,7 @@
     "vite-plus": "catalog:"
   },
   "overrides": {
+    "postcss-selector-parser": "^6.1.6",
     "vite": "catalog:"
   },
   "packageManager": "bun@1.4.1"
