@@ -3,9 +3,10 @@ import { user } from "@atlas/db/schema/auth";
 import { calAccounts, calCalendars, calEventAttendees, calEvents } from "@atlas/db/schema/calendar";
 import { cardAccounts, contacts, type ContactPhone } from "@atlas/db/schema/contacts";
 import { mailAccounts, mailMessages, mailThreads } from "@atlas/db/schema/mail";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, arrayOverlaps, asc, desc, eq, sql } from "drizzle-orm";
 
 import { threadColumns, withMessages, type InboxThread } from "../mail/inbox";
+import { notesForContacts, type Note } from "../notes/service";
 import {
   foldName,
   matchesQuery,
@@ -16,9 +17,22 @@ import {
   type DirectoryPerson,
   type MailAddress,
   type PossibleMatch,
+  type PossibleMatches,
 } from "./merge";
 
-const CONTACT_THREAD_LIMIT = 100;
+export const CONTACT_THREAD_LIMIT = 100;
+
+const EMPTY_MATCHES: PossibleMatches = { items: [], total: 0 };
+
+/** Junk, spam, drafts and trash folders, and Gmail's matching labels, stay out of contacts. */
+const visibleMailMessage = sql`(
+  lower(${mailMessages.folder}) !~ '(^|[/.])(trash|junk|spam|drafts?|deleted (items|messages)|junk e-?mail|bulk mail)([/.]|$)'
+  and not (
+    '\\Trash' = any(${mailMessages.labels})
+    or '\\Spam' = any(${mailMessages.labels})
+    or '\\Draft' = any(${mailMessages.labels})
+  )
+)`;
 
 export class ContactNotFoundError extends Error {
   constructor() {
@@ -36,6 +50,7 @@ export type ContactListItem = {
   fromMail: boolean;
   lastInteractionAt: Date | null;
   possibleMatches: PossibleMatch[];
+  possibleMatchCount: number;
 };
 
 export type ContactListPage = {
@@ -59,8 +74,12 @@ export type ContactDetail = ContactListItem & {
   firstName: string | null;
   lastName: string | null;
   notes: string | null;
+  /** Every contacts.id row merged into this person. Empty for mail-only contacts. */
+  cardIds: string[];
   threads: InboxThread[];
+  hasMoreThreads: boolean;
   events: ContactEvent[];
+  linkedNotes: Note[];
 };
 
 type MailAggregateRow = {
@@ -108,18 +127,16 @@ async function loadMailAddresses(
 
   const result = (await db.execute(sql`
     select
-      lower(btrim(party ->> 'address')) as email,
-      (array_agg(nullif(btrim(party ->> 'name'), '') order by ${mailMessages.date} desc nulls last, ${mailMessages.uid} desc)
-        filter (where nullif(btrim(party ->> 'name'), '') is not null))[1] as name,
+      party.key as email,
+      (array_agg(nullif(party.value, '') order by ${mailMessages.date} desc nulls last, ${mailMessages.uid} desc)
+        filter (where nullif(party.value, '') is not null))[1] as name,
       max(${mailMessages.date}) as last_at
     from ${mailMessages}
     inner join ${mailAccounts} on ${mailAccounts.id} = ${mailMessages.accountId}
-    cross join lateral jsonb_array_elements(
-      ${mailMessages.from} || ${mailMessages.to} || ${mailMessages.cc}
-    ) as party
+    cross join lateral jsonb_each_text(${mailMessages.participantNames}) as party
     where ${mailAccounts.userId} = ${userId}
-      and nullif(btrim(party ->> 'address'), '') is not null
-    group by lower(btrim(party ->> 'address'))
+      and ${visibleMailMessage}
+    group by party.key
   `)) as unknown as { rows: MailAggregateRow[] };
 
   const addresses = (result.rows ?? []).map((row) => ({
@@ -138,7 +155,7 @@ async function loadPeople(db: Database, userId: string): Promise<DirectoryPerson
   });
 }
 
-function toListItem(person: DirectoryPerson, matches: PossibleMatch[]): ContactListItem {
+function toListItem(person: DirectoryPerson, matches: PossibleMatches): ContactListItem {
   return {
     id: person.id,
     displayName: person.displayName,
@@ -148,7 +165,8 @@ function toListItem(person: DirectoryPerson, matches: PossibleMatch[]): ContactL
     fromAddressBook: person.fromAddressBook,
     fromMail: person.fromMail,
     lastInteractionAt: person.lastInteractionAt,
-    possibleMatches: matches,
+    possibleMatches: matches.items,
+    possibleMatchCount: matches.total,
   };
 }
 
@@ -163,9 +181,9 @@ export async function listContacts(
   const filtered = query ? people.filter((person) => matchesQuery(person, query)) : people;
   const offset = opts.cursor ?? 0;
   const page = filtered.slice(offset, offset + opts.limit);
-  const matches = possibleMatches(people);
+  const matches = possibleMatches(people, page);
   return {
-    items: page.map((person) => toListItem(person, matches.get(person.id) ?? [])),
+    items: page.map((person) => toListItem(person, matches.get(person.id) ?? EMPTY_MATCHES)),
     nextCursor: offset + opts.limit < filtered.length ? offset + opts.limit : null,
     total: filtered.length,
   };
@@ -182,9 +200,8 @@ async function contactThreads(
   db: Database,
   userId: string,
   emails: string[],
-): Promise<InboxThread[]> {
-  if (emails.length === 0) return [];
-  const list = emailList(emails);
+): Promise<{ threads: InboxThread[]; hasMoreThreads: boolean }> {
+  if (emails.length === 0) return { threads: [], hasMoreThreads: false };
   const rows = await db
     .select(threadColumns)
     .from(mailThreads)
@@ -195,17 +212,16 @@ async function contactThreads(
         sql`exists (
           select 1
           from ${mailMessages}
-          cross join lateral jsonb_array_elements(
-            ${mailMessages.from} || ${mailMessages.to} || ${mailMessages.cc}
-          ) as party
           where ${mailMessages.threadId} = ${mailThreads.id}
-            and lower(btrim(coalesce(party ->> 'address', ''))) in (${list})
+            and ${arrayOverlaps(mailMessages.participants, emails)}
+            and ${visibleMailMessage}
         )`,
       ),
     )
     .orderBy(sql`${mailThreads.lastMessageAt} desc nulls last`, desc(mailThreads.id))
-    .limit(CONTACT_THREAD_LIMIT);
-  return withMessages(db, rows);
+    .limit(CONTACT_THREAD_LIMIT + 1);
+  const threads = await withMessages(db, rows.slice(0, CONTACT_THREAD_LIMIT));
+  return { threads, hasMoreThreads: rows.length > CONTACT_THREAD_LIMIT };
 }
 
 async function contactEvents(
@@ -239,12 +255,12 @@ async function contactEvents(
       and(
         eq(calAccounts.userId, userId),
         sql`(
-          lower(btrim(coalesce(${calEvents.organizer} ->> 'email', ''))) in (${list})
+          atlas_normalize_email(${calEvents.organizer} ->> 'email') in (${list})
           or exists (
             select 1
             from ${calEventAttendees}
             where ${calEventAttendees.eventId} = ${calEvents.id}
-              and lower(btrim(coalesce(${calEventAttendees.email}, ''))) in (${list})
+              and atlas_normalize_email(${calEventAttendees.email}) in (${list})
           )
         )`,
       ),
@@ -252,22 +268,41 @@ async function contactEvents(
     .orderBy(asc(calEvents.start), asc(calEvents.id));
 }
 
-/** One contact with details, mail threads, events and possible matches. */
+function lastInteraction(
+  mailAt: Date | null,
+  events: ContactEvent[],
+  now = Date.now(),
+): Date | null {
+  let latest = mailAt;
+  for (const event of events) {
+    if (event.end.getTime() > now || event.status?.toUpperCase() === "CANCELLED") continue;
+    if (!latest || event.start > latest) latest = event.start;
+  }
+  return latest;
+}
+
+/** One contact with details, mail threads, events, notes and possible matches. */
 export async function getContact(db: Database, userId: string, id: string): Promise<ContactDetail> {
   const people = await loadPeople(db, userId);
   const person = people.find((candidate) => candidate.id === id);
   if (!person) throw new ContactNotFoundError();
-  const [threads, events] = await Promise.all([
-    contactThreads(db, userId, person.emails),
-    contactEvents(db, userId, person.emails),
+  const cardIds = person.cards.map((card) => card.id).toSorted();
+  const [threadPage, events, linkedNotes] = await Promise.all([
+    contactThreads(db, userId, person.matchEmails),
+    contactEvents(db, userId, person.matchEmails),
+    notesForContacts(db, userId, cardIds),
   ]);
-  const matches = possibleMatches(people);
+  const matches = possibleMatches(people, [person]);
   return {
-    ...toListItem(person, matches.get(person.id) ?? []),
+    ...toListItem(person, matches.get(person.id) ?? EMPTY_MATCHES),
     firstName: person.firstName,
     lastName: person.lastName,
     notes: person.notes,
-    threads,
+    cardIds,
+    lastInteractionAt: lastInteraction(person.lastInteractionAt, events),
+    threads: threadPage.threads,
+    hasMoreThreads: threadPage.hasMoreThreads,
     events,
+    linkedNotes,
   };
 }

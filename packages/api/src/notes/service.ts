@@ -3,7 +3,7 @@ import { calAccounts, calEvents } from "@atlas/db/schema/calendar";
 import { cardAccounts, contacts } from "@atlas/db/schema/contacts";
 import { mailAccounts, mailMessages, mailThreads } from "@atlas/db/schema/mail";
 import { notes } from "@atlas/db/schema/notes";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 /** Columns returned for every note read. `search` stays internal. */
 const noteColumns = {
@@ -96,11 +96,12 @@ async function ownedEventId(db: Database, userId: string, eventId: string): Prom
 }
 
 async function ownedContactId(db: Database, userId: string, contactId: string): Promise<string> {
+  const rawId = contactId.startsWith("card-") ? contactId.slice("card-".length) : contactId;
   const [row] = await db
     .select({ id: contacts.id })
     .from(contacts)
     .innerJoin(cardAccounts, eq(cardAccounts.id, contacts.accountId))
-    .where(and(eq(contacts.id, contactId), eq(cardAccounts.userId, userId)));
+    .where(and(eq(contacts.id, rawId), eq(cardAccounts.userId, userId)));
   if (!row) throw new NoteLinkError("Contact not found");
   return row.id;
 }
@@ -162,7 +163,10 @@ export async function createNote(
   return row!;
 }
 
-/** Adds one or more links to an existing owned note. Other links stay as they are. */
+/**
+ * Adds one or more links to an existing owned note. A new link of a kind replaces the
+ * existing link of that kind; other kinds stay as they are.
+ */
 export async function linkNote(
   db: Database,
   userId: string,
@@ -198,9 +202,9 @@ export async function listNotes(
     .where(
       and(
         eq(notes.userId, userId),
-        opts.messageId ? eq(notes.messageId, opts.messageId) : undefined,
-        opts.eventId ? eq(notes.eventId, opts.eventId) : undefined,
-        opts.contactId ? eq(notes.contactId, opts.contactId) : undefined,
+        opts.messageId !== undefined ? eq(notes.messageId, opts.messageId) : undefined,
+        opts.eventId !== undefined ? eq(notes.eventId, opts.eventId) : undefined,
+        opts.contactId !== undefined ? eq(notes.contactId, opts.contactId) : undefined,
       ),
     )
     .orderBy(desc(notes.createdAt), desc(notes.id))
@@ -218,6 +222,34 @@ export async function notesForThread(
     .from(notes)
     .innerJoin(mailMessages, eq(mailMessages.id, notes.messageId))
     .where(and(eq(notes.userId, userId), eq(mailMessages.threadId, threadId)))
+    .orderBy(desc(notes.createdAt), desc(notes.id));
+}
+
+/** Notes linked to any card of one contact cluster, newest first. Empty ids return none. */
+export async function notesForContacts(
+  db: Database,
+  userId: string,
+  contactIds: string[],
+): Promise<Note[]> {
+  if (contactIds.length === 0) return [];
+  return db
+    .select(noteColumns)
+    .from(notes)
+    .where(and(eq(notes.userId, userId), inArray(notes.contactId, contactIds)))
+    .orderBy(desc(notes.createdAt), desc(notes.id));
+}
+
+/** Notes linked to any of the events, newest first. Empty ids return none. */
+export async function notesForEvents(
+  db: Database,
+  userId: string,
+  eventIds: string[],
+): Promise<Note[]> {
+  if (eventIds.length === 0) return [];
+  return db
+    .select(noteColumns)
+    .from(notes)
+    .where(and(eq(notes.userId, userId), inArray(notes.eventId, eventIds)))
     .orderBy(desc(notes.createdAt), desc(notes.id));
 }
 

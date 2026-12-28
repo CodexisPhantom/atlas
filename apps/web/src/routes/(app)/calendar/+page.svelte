@@ -366,6 +366,13 @@
 										></span>
 										<span class="truncate">{event.calendar.name}</span>
 									</div>
+									{#if event.notes.length}
+										<ul class="flex flex-col gap-1 border-l-2 pl-2 text-sm text-muted-foreground">
+											{#each event.notes as note (note.id)}
+												<li class="wrap-break-word whitespace-pre-wrap">{note.content}</li>
+											{/each}
+										</ul>
+									{/if}
 								</Item.Content>
 							</Item.Root>
 						{/each}

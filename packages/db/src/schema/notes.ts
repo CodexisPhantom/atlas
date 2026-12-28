@@ -1,13 +1,12 @@
-import { customType, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 import { sql } from "drizzle-orm";
 
 import { user } from "./auth";
 import { calEvents } from "./calendar";
+import { tsvector } from "./columns";
 import { contacts } from "./contacts";
 import { mailMessages } from "./mail";
-
-const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 
 /**
  * A user's own note. Each link is optional: a message, an event or a contact. Deleting the

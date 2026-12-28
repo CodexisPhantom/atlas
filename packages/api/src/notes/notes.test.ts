@@ -4,6 +4,7 @@ import { calAccounts, calCalendars, calEvents } from "@atlas/db/schema/calendar"
 import { cardAccounts, contacts } from "@atlas/db/schema/contacts";
 import { mailAccounts, mailMessages, mailThreads } from "@atlas/db/schema/mail";
 import { notes } from "@atlas/db/schema/notes";
+import { call } from "@orpc/server";
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mockAudit } from "evlog";
@@ -11,7 +12,11 @@ import { mockAudit } from "evlog";
 import { executeProposal, decide } from "../approvals/service";
 import { createCapabilityRegistry } from "../capabilities";
 import { createChatTools, type Tool } from "../chat/tools";
+import { getContact, listContacts } from "../contacts/directory";
+import type { Context } from "../context";
 import { getThread } from "../mail/inbox";
+import { calendarRouter } from "../routers/calendar";
+import { mailRouter } from "../routers/mail";
 import { createTestDb } from "../test-db";
 import {
   createNote,
@@ -20,6 +25,8 @@ import {
   listNotes,
   NoteLinkError,
   NoteNotFoundError,
+  notesForContacts,
+  notesForEvents,
   notesForThread,
   resolveNoteTarget,
   searchNotes,
@@ -125,7 +132,12 @@ async function seedEvent(db: Database, userId: string, summary: string): Promise
   return event!.id;
 }
 
-async function seedContact(db: Database, userId: string, name: string): Promise<string> {
+async function seedContact(
+  db: Database,
+  userId: string,
+  name: string,
+  emails: { value: string; type?: string }[] = [],
+): Promise<string> {
   const [account] = await db
     .insert(cardAccounts)
     .values({
@@ -144,13 +156,48 @@ async function seedContact(db: Database, userId: string, name: string): Promise<
       addressBook: "/book",
       externalId: crypto.randomUUID(),
       displayName: name,
-      emails: [],
+      emails,
       phones: [],
       vcard: "BEGIN:VCARD\r\nEND:VCARD",
     })
     .returning();
   return contact!.id;
 }
+
+async function seedEmptyThread(db: Database, userId: string): Promise<string> {
+  const [account] = await db
+    .insert(mailAccounts)
+    .values({
+      userId,
+      provider: "gmail",
+      email: `${crypto.randomUUID()}@x.com`,
+      username: "x",
+      passwordEncrypted: "x",
+      imapHost: "h",
+      imapPort: 1,
+      smtpHost: "h",
+      smtpPort: 1,
+    })
+    .returning();
+  const [thread] = await db
+    .insert(mailThreads)
+    .values({
+      accountId: account!.id,
+      externalId: crypto.randomUUID(),
+      subject: "Empty",
+      lastMessageAt: new Date(2026, 10, 1),
+    })
+    .returning();
+  return thread!.id;
+}
+
+const contextFor = (db: Database, userId = "u1") =>
+  ({
+    session: { user: { id: userId } },
+    db,
+    encryptionKey: new Uint8Array(32),
+    client: { ip: "127.0.0.1" },
+  }) as unknown as Context;
 
 function toolMap(db: Database, userId = "u1"): Record<string, Tool> {
   const registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
@@ -198,6 +245,10 @@ describe("notes storage", () => {
     expect(await listNotes(db, "u1", { messageId: mail.messageIds[1] })).toEqual([linked]);
     expect(await listNotes(db, "u1", { eventId })).toEqual([linked]);
     expect(await listNotes(db, "u1", { contactId })).toEqual([linked]);
+    expect(await notesForContacts(db, "u1", [contactId])).toEqual([linked]);
+    expect(await notesForContacts(db, "u1", [])).toEqual([]);
+    expect(await notesForEvents(db, "u1", [eventId])).toEqual([linked]);
+    expect(await notesForEvents(db, "u1", [])).toEqual([]);
   });
 
   test("a thread link resolves to the thread's latest message", async () => {
@@ -208,6 +259,10 @@ describe("notes storage", () => {
     await expect(
       resolveNoteTarget(db, "u1", { threadId: mail.threadId, messageId: mail.messageIds[0] }),
     ).rejects.toBeInstanceOf(NoteLinkError);
+    const emptyThread = await seedEmptyThread(db, "u1");
+    await expect(resolveNoteTarget(db, "u1", { threadId: emptyThread })).rejects.toThrow(
+      "Thread has no message to link",
+    );
   });
 
   test("rejects links to missing or foreign targets and keeps notes on link delete", async () => {
@@ -217,6 +272,7 @@ describe("notes storage", () => {
     const foreignEvent = await seedEvent(db, "u2", "Secret");
     const foreignContact = await seedContact(db, "u2", "Secret");
     const ownEvent = await seedEvent(db, "u1", "Mine");
+    const ownContact = await seedContact(db, "u1", "Keep");
 
     for (const input of [
       { messageId: theirs.messageIds[0] },
@@ -237,9 +293,26 @@ describe("notes storage", () => {
       content: "Keep after delete",
       messageId: mine.messageIds[0],
       eventId: ownEvent,
+      contactId: ownContact,
     });
     await db.delete(calEvents).where(eq(calEvents.id, ownEvent));
-    expect(await getNote(db, "u1", note.id)).toMatchObject({ messageId: mine.messageIds[0], eventId: null });
+    expect(await getNote(db, "u1", note.id)).toMatchObject({
+      messageId: mine.messageIds[0],
+      eventId: null,
+      contactId: ownContact,
+    });
+    await db.delete(mailMessages).where(eq(mailMessages.id, mine.messageIds[0]!));
+    expect(await getNote(db, "u1", note.id)).toMatchObject({
+      messageId: null,
+      eventId: null,
+      contactId: ownContact,
+    });
+    await db.delete(contacts).where(eq(contacts.id, ownContact));
+    expect(await getNote(db, "u1", note.id)).toMatchObject({
+      messageId: null,
+      eventId: null,
+      contactId: null,
+    });
     await expect(listNotes(db, "u2")).resolves.toEqual([]);
   });
 
@@ -267,6 +340,37 @@ describe("notes storage", () => {
     );
     await expect(linkNote(db, "u1", { noteId: note.id })).rejects.toBeInstanceOf(NoteLinkError);
   });
+
+  test("linkNote replaces a link of the same kind and accepts card-<id> contacts", async () => {
+    const db = await freshDb();
+    const mail = await seedMail(db, "u1", "Mine", ["one", "two"]);
+    const contactId = await seedContact(db, "u1", "Ada", [{ value: "ada@example.ch" }]);
+    const foreignContact = await seedContact(db, "u2", "Secret");
+    const note = await createNote(db, "u1", {
+      content: "Linked",
+      messageId: mail.messageIds[0],
+    });
+    const relinked = await linkNote(db, "u1", {
+      noteId: note.id,
+      messageId: mail.messageIds[1],
+      contactId: `card-${contactId}`,
+    });
+    expect(relinked).toMatchObject({
+      messageId: mail.messageIds[1],
+      contactId,
+    });
+    const prefixed = await createNote(db, "u1", {
+      content: "Prefixed contact",
+      contactId: `card-${contactId}`,
+    });
+    expect(prefixed.contactId).toBe(contactId);
+    await expect(
+      createNote(db, "u1", { content: "Foreign", contactId: `card-${foreignContact}` }),
+    ).rejects.toBeInstanceOf(NoteLinkError);
+    await expect(
+      createNote(db, "u1", { content: "Mail only", contactId: "mail-abcdef" }),
+    ).rejects.toBeInstanceOf(NoteLinkError);
+  });
 });
 
 describe("note search", () => {
@@ -293,6 +397,14 @@ describe("note search", () => {
     expect(await searchNotes(db, "u1", { query: "   ", limit: 10 })).toEqual([]);
     expect(await searchNotes(db, "u1", { query: "dentist", limit: 1 })).toHaveLength(1);
     expect(await searchNotes(db, "u1", { query: "secret", limit: 10 })).toEqual([]);
+  });
+
+  test("ranks notes with more matching occurrences higher", async () => {
+    const db = await freshDb();
+    const heavy = await createNote(db, "u1", { content: "orbit orbit orbit launch" });
+    const light = await createNote(db, "u1", { content: "orbit launch" });
+    const hits = await searchNotes(db, "u1", { query: "orbit", limit: 10 });
+    expect(hits.map((hit) => hit.id)).toEqual([heavy.id, light.id]);
   });
 });
 
@@ -455,5 +567,212 @@ describe("notes capability", () => {
     } finally {
       captured.restore();
     }
+  });
+
+  test("note proposals keep note text out of summaries and redact summary edits", async () => {
+    const db = await freshDb();
+    const tools = toolMap(db);
+    const proposed = await callTool(tools, "propose_note", { content: "Doctor appointment Friday" });
+    expect(proposed.summary).toBe("Create note");
+    expect(proposed.summary).not.toContain("Doctor");
+
+    const summaryAudit = mockAudit();
+    try {
+      await decide(db, proposed.id, "u1", {
+        event: "edit",
+        summary: "Doctor appointment moved",
+      });
+      const edited = summaryAudit.assertAudit({
+        action: "atlas.PROPOSAL_EDITED",
+        outcome: "success",
+        target: { type: "proposal", id: proposed.id },
+      });
+      expect(JSON.stringify(edited.changes)).not.toContain("Doctor");
+      expect(JSON.stringify(edited.changes)).not.toContain("appointment");
+      expect(JSON.stringify(edited.changes)).toContain("[REDACTED]");
+    } finally {
+      summaryAudit.restore();
+    }
+
+    const direct = await callTool(tools, "create_proposal", {
+      actionType: "create_note",
+      summary: "Secret medication list",
+      payload: { content: "Secret medication list" },
+    });
+    const directAudit = mockAudit();
+    try {
+      await decide(db, direct.id, "u1", {
+        event: "edit",
+        summary: "New secret medication",
+      });
+      const edited = directAudit.assertAudit({
+        action: "atlas.PROPOSAL_EDITED",
+        outcome: "success",
+        target: { type: "proposal", id: direct.id },
+      });
+      expect(JSON.stringify(edited.changes)).not.toContain("secret");
+      expect(JSON.stringify(edited.changes)).not.toContain("medication");
+    } finally {
+      directAudit.restore();
+    }
+
+    const note = await createNote(db, "u1", { content: "Private holiday plan" });
+    const eventId = await seedEvent(db, "u1", "Trip");
+    const linked = await callTool(tools, "link_note", { noteId: note.id, eventId });
+    expect(linked.summary).toBe("Link note to event");
+    expect(linked.summary).not.toContain("holiday");
+  });
+
+  test("link_note mentions replacing an existing link of the same kind", async () => {
+    const db = await freshDb();
+    const mail = await seedMail(db, "u1", "Trip", ["first", "second"]);
+    const note = await createNote(db, "u1", {
+      content: "Book the train",
+      messageId: mail.messageIds[0],
+    });
+    const tools = toolMap(db);
+    const proposed = await callTool(tools, "link_note", {
+      noteId: note.id,
+      messageId: mail.messageIds[1],
+    });
+    expect(proposed.summary).toBe("Link note to message, replacing the existing message link");
+    expect(proposed.summary).not.toContain("Book the train");
+    expect(tools.link_note!.definition.description).toContain("replaces");
+
+    const registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
+    await decide(db, proposed.id, "u1", { event: "approve" });
+    await executeProposal(db, proposed.id, registry.executors());
+    expect((await getNote(db, "u1", note.id)).messageId).toBe(mail.messageIds[1]!);
+  });
+
+  test("generic proposal tools reject invalid note payloads before queueing", async () => {
+    const db = await freshDb();
+    const tools = toolMap(db);
+    const mail = await seedMail(db, "u1", "Mine", ["one"]);
+    const foreignEvent = await seedEvent(db, "u2", "Secret");
+    const foreignContact = await seedContact(db, "u2", "Secret");
+    const before = (await callTool(tools, "list_proposals", {})).proposals.length;
+    for (const payload of [
+      { content: "Bad", messageId: "missing" },
+      { content: "Bad", eventId: foreignEvent },
+      { content: "Bad", contactId: foreignContact },
+      { content: " " },
+    ]) {
+      const result = await callTool(tools, "create_proposal", {
+        actionType: "create_note",
+        summary: "Create note",
+        payload,
+      });
+      expect(result).toEqual({ error: expect.any(String) });
+    }
+    expect((await callTool(tools, "list_proposals", {})).proposals).toHaveLength(before);
+
+    const note = await createNote(db, "u1", { content: "Real note" });
+    const proposal = await callTool(tools, "create_proposal", {
+      actionType: "link_note",
+      summary: "Link note",
+      payload: { noteId: note.id, messageId: mail.messageIds[0] },
+    });
+    expect(proposal).toMatchObject({
+      actionType: "link_note",
+      payload: { noteId: note.id, messageId: mail.messageIds[0] },
+    });
+    const badEdit = await callTool(tools, "edit_proposal", {
+      id: proposal.id,
+      payload: { noteId: note.id, eventId: "missing" },
+    });
+    expect(badEdit).toEqual({ error: expect.any(String) });
+    expect((await callTool(tools, "get_proposal", { id: proposal.id })).payload).toEqual({
+      noteId: note.id,
+      messageId: mail.messageIds[0],
+    });
+    const missingNote = await callTool(tools, "edit_proposal", {
+      id: proposal.id,
+      payload: { noteId: "missing", eventId: await seedEvent(db, "u1", "Own") },
+    });
+    expect(missingNote).toEqual({ error: "Note not found" });
+  });
+});
+
+describe("linked notes on surfaces", () => {
+  test("an approved note on an event shows on calendar.events", async () => {
+    const db = await freshDb();
+    const eventId = await seedEvent(db, "u1", "Dentist");
+    const tools = toolMap(db);
+    const proposed = await callTool(tools, "propose_note", {
+      content: "Bring insurance card",
+      eventId,
+    });
+    const registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
+    await decide(db, proposed.id, "u1", { event: "approve" });
+    const done = await executeProposal(db, proposed.id, registry.executors());
+    expect(done.status).toBe("executed");
+    const result = done.result as { id: string };
+
+    const events = await call(
+      calendarRouter.events,
+      { start: "2026-11-10", end: "2026-11-11" },
+      { context: contextFor(db) },
+    );
+    expect(events.events).toHaveLength(1);
+    expect(events.events[0]!.notes).toEqual([
+      expect.objectContaining({ id: result.id, content: "Bring insurance card", eventId }),
+    ]);
+  });
+
+  test("getContact returns linked notes for a single card, a merged cluster and none for mail only", async () => {
+    const db = await freshDb();
+    const singleId = await seedContact(db, "u1", "Single Person", [
+      { value: "single@example.ch" },
+    ]);
+    const singleNote = await createNote(db, "u1", {
+      content: "Single card note",
+      contactId: singleId,
+    });
+    const singlePage = await listContacts(db, "u1", { query: "single@example.ch", limit: 10 });
+    expect(singlePage.items).toHaveLength(1);
+    expect(singlePage.items[0]!.id).toBe(`card-${singleId}`);
+    const single = await getContact(db, "u1", `card-${singleId}`);
+    expect(single.cardIds).toEqual([singleId]);
+    expect(single.linkedNotes).toEqual([singleNote]);
+
+    const firstId = await seedContact(db, "u1", "Ada Lovelace", [
+      { value: "ada@example.ch" },
+    ]);
+    const secondId = await seedContact(db, "u1", "Ada King", [{ value: "ada@example.ch" }]);
+    const anchor = [firstId, secondId].sort()[0]!;
+    const nonAnchor = anchor === firstId ? secondId : firstId;
+    const clusterNote = await createNote(db, "u1", {
+      content: "Non-anchor card note",
+      contactId: nonAnchor,
+    });
+    const cluster = await getContact(db, "u1", `card-${anchor}`);
+    expect(cluster.cardIds).toEqual([firstId, secondId].sort());
+    expect(cluster.linkedNotes).toEqual([clusterNote]);
+
+    await seedMail(db, "u1", "Mail only", ["body"]);
+    const mailOnlyPage = await listContacts(db, "u1", { query: "ann@x.com", limit: 10 });
+    expect(mailOnlyPage.items).toHaveLength(1);
+    const mailOnly = await getContact(db, "u1", mailOnlyPage.items[0]!.id);
+    expect(mailOnly.id.startsWith("mail-")).toBe(true);
+    expect(mailOnly.cardIds).toEqual([]);
+    expect(mailOnly.linkedNotes).toEqual([]);
+  });
+
+  test("mail.thread returns notes for the thread through the router", async () => {
+    const db = await freshDb();
+    const mail = await seedMail(db, "u1", "Invoice", ["Please pay"]);
+    const note = await createNote(db, "u1", {
+      content: "Router thread note",
+      messageId: mail.messageIds[0],
+    });
+    const thread = await call(
+      mailRouter.thread,
+      { id: mail.threadId },
+      { context: contextFor(db) },
+    );
+    expect(thread.notes).toEqual([
+      expect.objectContaining({ id: note.id, content: "Router thread note" }),
+    ]);
   });
 });

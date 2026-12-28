@@ -56,6 +56,14 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
     const schema = z.toJSONSchema(definition.schema);
     return `${definition.actionType}: ${JSON.stringify(schema)}`;
   });
+  async function preparePayload(
+    actionType: string,
+    payload: Record<string, unknown>,
+  ): Promise<{ payload: Record<string, unknown> } | { error: string }> {
+    const definition = registry.proposalType(actionType);
+    if (!definition?.prepare) return { payload };
+    return definition.prepare(payload, { db, userId });
+  }
   const core: Tool[] = [
     {
       definition: {
@@ -87,6 +95,10 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
           const email = await prepareEmail(db, userId, payload);
           if ("error" in email) return email;
           payload = email.payload;
+        } else {
+          const prepared = await preparePayload(actionType, payload);
+          if ("error" in prepared) return prepared;
+          payload = prepared.payload;
         }
         try {
           const proposal = await createProposal(
@@ -173,10 +185,17 @@ export function createChatTools({ db, userId, sessionId, registry }: ChatToolCon
         const summary = asString(args.summary);
         let payload = asObject(args.payload);
         if (!summary && !payload) return { error: "give a new summary or payload" };
-        if (payload && (await getProposal(db, id, userId, "chat")).actionType === "send_email") {
-          const email = await prepareEmail(db, userId, payload);
-          if ("error" in email) return email;
-          payload = email.payload;
+        if (payload) {
+          const existing = await getProposal(db, id, userId, "chat");
+          if (existing.actionType === "send_email") {
+            const email = await prepareEmail(db, userId, payload);
+            if ("error" in email) return email;
+            payload = email.payload;
+          } else {
+            const prepared = await preparePayload(existing.actionType, payload);
+            if ("error" in prepared) return prepared;
+            payload = prepared.payload;
+          }
         }
         return await view(
           registry,

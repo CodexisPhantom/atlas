@@ -135,6 +135,20 @@ function createNoteType(db: Database): ProposalType {
     schema: createNoteSchema,
     preview: previewCreateNote,
     auditResult: auditLinks,
+    async prepare(payload, context) {
+      const parsed = createNoteSchema.safeParse(payload);
+      if (!parsed.success) {
+        return { error: `Invalid note: ${describeIssues(parsed.error)}` };
+      }
+      let link: NoteLink;
+      try {
+        link = await resolveNoteTarget(context.db, context.userId, parsed.data);
+      } catch (error) {
+        if (error instanceof NoteLinkError) return { error: error.message };
+        throw error;
+      }
+      return { payload: { content: parsed.data.content, ...compactLink(link) } };
+    },
     async execute(payload, proposal) {
       const parsed = createNoteSchema.safeParse(payload);
       if (!parsed.success) {
@@ -151,6 +165,26 @@ function linkNoteType(db: Database): ProposalType {
     schema: linkNoteSchema,
     preview: previewLinkNote,
     auditResult: auditLinks,
+    async prepare(payload, context) {
+      const parsed = linkNoteSchema.safeParse(payload);
+      if (!parsed.success) {
+        return { error: `Invalid note link: ${describeIssues(parsed.error)}` };
+      }
+      try {
+        await getNote(context.db, context.userId, parsed.data.noteId);
+      } catch (error) {
+        if (error instanceof NoteNotFoundError) return { error: error.message };
+        throw error;
+      }
+      let link: NoteLink;
+      try {
+        link = await resolveNoteTarget(context.db, context.userId, parsed.data);
+      } catch (error) {
+        if (error instanceof NoteLinkError) return { error: error.message };
+        throw error;
+      }
+      return { payload: { noteId: parsed.data.noteId, ...compactLink(link) } };
+    },
     async execute(payload, proposal) {
       const parsed = linkNoteSchema.safeParse(payload);
       if (!parsed.success) {
@@ -180,7 +214,11 @@ export function createNotesCapability({ db }: { db: Database }): Capability {
               messageId: { type: "string", description: "Message id from the mail mirror" },
               threadId: { type: "string", description: "Mail thread id; links its latest message" },
               eventId: { type: "string", description: "Event id from the calendar mirror" },
-              contactId: { type: "string", description: "Contact id from the contacts mirror" },
+              contactId: {
+                type: "string",
+                description:
+                  "Contact id from the address book: a contacts.id or card-<id> from the contacts page",
+              },
             },
             required: ["content"],
           },
@@ -202,7 +240,7 @@ export function createNotesCapability({ db }: { db: Database }): Capability {
               userId,
               actor: "chat",
               actionType: "create_note",
-              summary: `Note: ${oneLine(parsed.data.content, 160)}`,
+              summary: "Create note",
               payload,
               idempotencyKey: `chat:${sessionId}:${call.id}`,
             },
@@ -216,7 +254,8 @@ export function createNotesCapability({ db }: { db: Database }): Capability {
           name: "link_note",
           description:
             "Propose linking an existing note to an email message or mail thread, a calendar " +
-            "event, or a contact. The link only runs after the user approves it.",
+            "event, or a contact. Linking a new message, event or contact replaces an existing " +
+            "link of that same kind. The link only runs after the user approves it.",
           parameters: {
             type: "object",
             properties: {
@@ -224,7 +263,11 @@ export function createNotesCapability({ db }: { db: Database }): Capability {
               messageId: { type: "string", description: "Message id from the mail mirror" },
               threadId: { type: "string", description: "Mail thread id; links its latest message" },
               eventId: { type: "string", description: "Event id from the calendar mirror" },
-              contactId: { type: "string", description: "Contact id from the contacts mirror" },
+              contactId: {
+                type: "string",
+                description:
+                  "Contact id from the address book: a contacts.id or card-<id> from the contacts page",
+              },
             },
             required: ["noteId"],
           },
@@ -252,13 +295,25 @@ export function createNotesCapability({ db }: { db: Database }): Capability {
             link.contactId ? "contact" : null,
           ].filter((kind): kind is string => kind !== null);
           if (kinds.length === 0) return { error: "Pick at least one link target" };
+          const replaced = [
+            link.messageId && note.messageId && note.messageId !== link.messageId
+              ? "message"
+              : null,
+            link.eventId && note.eventId && note.eventId !== link.eventId ? "event" : null,
+            link.contactId && note.contactId && note.contactId !== link.contactId
+              ? "contact"
+              : null,
+          ].filter((kind): kind is string => kind !== null);
+          const replacement = replaced.length
+            ? `, replacing the existing ${replaced.join(" and ")} link`
+            : "";
           const proposal = await createProposal(
             db,
             {
               userId,
               actor: "chat",
               actionType: "link_note",
-              summary: `Link note to ${kinds.join(" and ")}: ${oneLine(note.content, 120)}`,
+              summary: `Link note to ${kinds.join(" and ")}${replacement}`,
               payload: { noteId: parsed.data.noteId, ...compactLink(link) },
               idempotencyKey: `chat:${sessionId}:${call.id}`,
             },

@@ -24,6 +24,11 @@ export type ProposalType = {
   schema: z.ZodType<Record<string, unknown>>;
   preview(payload: Record<string, unknown>): string;
   execute(payload: Record<string, unknown>, proposal: Proposal): Promise<unknown>;
+  /** Checks and normalizes a payload before chat creates or edits a proposal. */
+  prepare?(
+    payload: Record<string, unknown>,
+    context: { db: Database; userId: string },
+  ): Promise<{ payload: Record<string, unknown> } | { error: string }>;
   /** Safe representation of a proposal for chat tools. Defaults to the full row. */
   modelView?(proposal: Proposal): unknown | Promise<unknown>;
   /**

@@ -2,6 +2,8 @@ import type { Database } from "@atlas/db";
 import { calAccounts, calCalendars, calEvents } from "@atlas/db/schema/calendar";
 import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
 
+import { notesForEvents, type Note } from "../notes/service";
+
 export const DEFAULT_CALENDAR_EVENT_LIMIT = 500;
 
 export type CalendarEventRange = { start: Date; end: Date };
@@ -18,6 +20,8 @@ export type CalendarEventSummary = {
   location: string | null;
   status: string | null;
   calendar: { id: string; name: string; color: string | null };
+  /** Notes linked to this event, newest first. */
+  notes: Note[];
 };
 
 export type CalendarEventList = {
@@ -142,5 +146,20 @@ export async function listCalendarEvents(
       color: row.calendarColor,
     },
   }));
-  return { events, truncated };
+  const notes = await notesForEvents(
+    db,
+    userId,
+    events.map((event) => event.id),
+  );
+  const notesByEvent = new Map<string, Note[]>();
+  for (const note of notes) {
+    if (!note.eventId) continue;
+    const list = notesByEvent.get(note.eventId);
+    if (list) list.push(note);
+    else notesByEvent.set(note.eventId, [note]);
+  }
+  return {
+    events: events.map((event) => ({ ...event, notes: notesByEvent.get(event.id) ?? [] })),
+    truncated,
+  };
 }
