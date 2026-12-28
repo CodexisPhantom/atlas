@@ -27,11 +27,11 @@ beforeAll(async () => {
 function fakeCapability(registry: CapabilityRegistry, executed: string[]): Capability {
   const noteSchema = z.object({ title: z.string().min(1), body: z.string().min(1) });
   return {
-    name: "notes",
+    name: "demo",
     tools: ({ db, userId }) => [
       {
         definition: {
-          name: "write_note",
+          name: "write_demo",
           description: "Propose a note for the user to approve.",
           parameters: {
             type: "object",
@@ -48,10 +48,10 @@ function fakeCapability(registry: CapabilityRegistry, executed: string[]): Capab
             {
               userId,
               actor: "chat",
-              actionType: "create_note",
+              actionType: "create_demo",
               summary: `Note: ${String(args.title)}`,
               payload: { title: args.title, body: args.body },
-              idempotencyKey: `notes:${call.id}`,
+              idempotencyKey: `demo:${call.id}`,
             },
             registry,
           );
@@ -61,7 +61,7 @@ function fakeCapability(registry: CapabilityRegistry, executed: string[]): Capab
     ],
     proposalTypes: [
       {
-        actionType: "create_note",
+        actionType: "create_demo",
         schema: noteSchema,
         preview: (payload) => `Note: ${String(payload.title)}`,
         async execute(payload, proposal) {
@@ -86,7 +86,7 @@ describe("capability registry", () => {
       const executed: string[] = [];
       registry.register(fakeCapability(registry, executed));
       const tools = createChatTools({ db, userId, sessionId: "s1", registry });
-      expect(tools.map((tool) => tool.definition.name)).toContain("write_note");
+      expect(tools.map((tool) => tool.definition.name)).toContain("write_demo");
 
       const turns: StreamEvent[][] = [
         [
@@ -94,7 +94,7 @@ describe("capability registry", () => {
             type: "tool_call",
             call: {
               id: "call-1",
-              name: "write_note",
+              name: "write_demo",
               arguments: { title: "Groceries", body: "Milk" },
             },
           },
@@ -116,7 +116,7 @@ describe("capability registry", () => {
       const toolEvent = events.find((event) => event.type === "tool_call");
       expect(toolEvent).toBeDefined();
       if (!toolEvent || toolEvent.type !== "tool_call") throw new Error("expected a tool call");
-      expect(toolEvent.result).toMatchObject({ status: "pending", actionType: "create_note" });
+      expect(toolEvent.result).toMatchObject({ status: "pending", actionType: "create_demo" });
       const createdId = (toolEvent.result as { id: string }).id;
       expect(executed).toEqual([]);
 
@@ -165,7 +165,7 @@ describe("capability registry", () => {
       { id: "call-2", name: "create_proposal", arguments: {} },
     );
     expect(result).toEqual({ error: 'Unknown proposal type "missing_type"' });
-    expect(registry.preview("create_note", { title: "Groceries", body: "Milk" })).toBe(
+    expect(registry.preview("create_demo", { title: "Groceries", body: "Milk" })).toBe(
       "Note: Groceries",
     );
     expect(registry.preview("missing_type", {})).toBeNull();
@@ -245,14 +245,14 @@ describe("capability registry", () => {
         name: "other",
         proposalTypes: [
           {
-            actionType: "create_note",
+            actionType: "create_demo",
             schema: z.object({}),
             preview: () => "",
             execute: async () => null,
           },
         ],
       }),
-    ).toThrow('Proposal type "create_note" is already registered');
+    ).toThrow('Proposal type "create_demo" is already registered');
   });
 
   test("send_email preview truncates text, falls back to body and skips empty lines", () => {
@@ -277,5 +277,7 @@ describe("capability registry", () => {
     const create = tools.find((tool) => tool.definition.name === "create_proposal")!;
     expect(create.definition.description).toContain("send_email");
     expect(create.definition.description).toContain("accountId");
+    expect(create.definition.description).toContain("create_note");
+    expect(create.definition.description).toContain("link_note");
   });
 });

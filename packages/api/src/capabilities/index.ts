@@ -2,6 +2,7 @@ import type { Database } from "@atlas/db";
 
 import { createCalendarCapability } from "../calendar/capability";
 import { createMailCapability } from "../mail/capability";
+import { createNotesCapability } from "../notes/capability";
 import { createTasksCapability } from "../tasks/capability";
 import { CapabilityRegistry } from "./registry";
 
@@ -20,6 +21,7 @@ export function createCapabilityRegistry({ db, encryptionKey, now }: CapabilityO
   const registry = new CapabilityRegistry();
   registry.register(createMailCapability({ db, encryptionKey }));
   registry.register(createCalendarCapability());
+  registry.register(createNotesCapability({ db }));
   registry.register(createTasksCapability({ db, registry, now }));
   return registry;
 }

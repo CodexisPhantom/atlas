@@ -10,6 +10,7 @@ import {
 } from "@atlas/db/schema/mail";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
+import { notesForThread, type Note } from "../notes/service";
 import { triageThread, type TriageOptions } from "./triage";
 
 export class MailThreadNotFoundError extends Error {
@@ -162,6 +163,8 @@ export type ThreadMessage = {
 
 export type ThreadDetail = Omit<InboxThread, "messageCount" | "participants" | "unread" | "snippet"> & {
   messages: ThreadMessage[];
+  /** Notes linked to any message of this thread, newest first. */
+  notes: Note[];
 };
 
 /** One thread with its messages, oldest first. Throws when it is not the user's. */
@@ -192,7 +195,8 @@ export async function getThread(
     .from(mailMessages)
     .where(eq(mailMessages.threadId, id))
     .orderBy(asc(mailMessages.date), asc(mailMessages.uid));
-  return { ...thread, messages };
+  const notes = await notesForThread(db, userId, id);
+  return { ...thread, messages, notes };
 }
 
 /** Re-triages one of the user's threads on demand and returns it. A model failure is returned as `error`. */

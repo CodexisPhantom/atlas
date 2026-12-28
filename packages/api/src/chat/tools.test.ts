@@ -53,10 +53,13 @@ describe("chat approval tools", () => {
       "create_task",
       "edit_proposal",
       "get_proposal",
+      "link_note",
       "list_events",
       "list_proposals",
       "list_tasks",
       "prioritize_task",
+      "propose_note",
+      "search_notes",
       "set_task_due_date",
     ]);
   });
