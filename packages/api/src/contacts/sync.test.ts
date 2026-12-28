@@ -199,6 +199,54 @@ for (const provider of cardProviders) {
       expect(book!.syncToken).toBe("http://sabre.io/ns/sync/2");
     });
 
+    test("a truncated full listing keeps contacts from every page", async () => {
+      const { account, server, sync } = await setup(provider);
+      await sync();
+      await db
+        .update(cardAddressBooks)
+        .set({ syncToken: "http://sabre.io/ns/sync/999" })
+        .where(
+          and(eq(cardAddressBooks.accountId, account.id), eq(cardAddressBooks.href, bookHref)),
+        );
+      const xmlHeaders = { "Content-Type": "application/xml; charset=utf-8" };
+      const ms = (body: string) =>
+        `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">${body}</d:multistatus>`;
+      server.intercept = ({ req, url, body }) => {
+        if (req.method !== "REPORT" || url.pathname !== bookHref) return undefined;
+        if (body.includes("http://sabre.io/ns/sync/999")) {
+          return new Response(
+            `<?xml version="1.0" encoding="utf-8"?><d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>`,
+            { status: 403, headers: xmlHeaders },
+          );
+        }
+        if (body.includes("http://sabre.io/ns/sync/page-1")) {
+          return new Response(
+            ms(
+              `<d:response><d:href>${graceHref}</d:href><d:propstat><d:prop><d:getetag>"grace-1"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:sync-token>final-token</d:sync-token>`,
+            ),
+            { status: 207, headers: xmlHeaders },
+          );
+        }
+        return new Response(
+          ms(
+            `<d:response><d:href>${bookHref}</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status><d:error><d:number-of-matches-within-limits/></d:error></d:response><d:response><d:href>${adaHref}</d:href><d:propstat><d:prop><d:getetag>"ada-1"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:sync-token>http://sabre.io/ns/sync/page-1</d:sync-token>`,
+          ),
+          { status: 207, headers: xmlHeaders },
+        );
+      };
+
+      expect(await sync()).toEqual({
+        addressBooks: 2,
+        inserted: 0,
+        updated: 0,
+        deleted: 0,
+      });
+      const rows = await contactsOf(account.id);
+      expect(rows.map((row) => row.externalId).sort()).toEqual([adaHref, graceHref, "/addressbooks/AB12345/team/linus.vcf"].sort());
+      const [book] = (await booksOf(account.id)).filter((row) => row.href === bookHref);
+      expect(book!.syncToken).toBe("final-token");
+    });
+
     test("a removed address book drops its mirror row and contacts", async () => {
       const { account, server, sync } = await setup(provider);
       await sync();
