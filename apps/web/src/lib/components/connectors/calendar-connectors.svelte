@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import ArrowsClockwiseIcon from 'phosphor-svelte/lib/ArrowsClockwise';
 	import CalendarBlankIcon from 'phosphor-svelte/lib/CalendarBlank';
 	import CheckCircleIcon from 'phosphor-svelte/lib/CheckCircle';
@@ -50,6 +51,7 @@
 	let loaded = $state(false);
 	let loadError = $state<string | null>(null);
 	let error = $state<string | null>(null);
+	let errorReauth = $state(false);
 	let busy = $state<string | null>(null);
 
 	let synced = $state<Record<string, { text: string; failed: boolean }>>({});
@@ -68,6 +70,7 @@
 	let reauthAccount = $state<Account | null>(null);
 	let reauthPassword = $state('');
 	let reauthSubmitted = $state(false);
+	let reauthErrorTitle = $state('New password not saved');
 
 	let removing = $state<Account | null>(null);
 	let confirmOpen = $state(false);
@@ -91,7 +94,7 @@
 	const showPasswordError = $derived(submitted && passwordError !== null);
 	const showReauthError = $derived(reauthSubmitted && !reauthPassword.trim());
 
-	const isBusy = (id: string) => busy !== null && busy.startsWith(id);
+	const isBusy = (id: string) => busy !== null && busy.startsWith(`${id}:`);
 	const message = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
 
 	async function load() {
@@ -106,12 +109,13 @@
 		}
 	}
 
-	$effect(() => {
+	onMount(() => {
 		void load();
 	});
 
 	async function act(key: string, run: () => Promise<void>): Promise<boolean> {
 		error = null;
+		errorReauth = false;
 		busy = key;
 		try {
 			await run();
@@ -155,20 +159,30 @@
 		}
 
 		adding = false;
-		submitted = false;
-		form = { provider: form.provider, email: '', username: '', password: '' };
+		resetAddDialog();
 
 		const account = added as Account | null;
 		if (account?.status === 'ok') toast.success(`Connected ${account.email}`);
-		else if (account?.lastError) error = `${account.email} was saved but sign-in failed: ${account.lastError}`;
+		else if (account?.lastError) {
+			error = `${account.email} was saved but sign-in failed: ${account.lastError}`;
+			errorReauth = account.status === 'auth_failed';
+		}
+	}
+
+	function resetAddDialog() {
+		submitted = false;
+		dialogError = null;
+		form = { provider: form.provider, email: '', username: '', password: '' };
 	}
 
 	async function check(account: Account) {
 		await act(`${account.id}:check`, async () => {
 			const { account: updated, calendars } = await client.calendar.check({ id: account.id });
 			upsert(updated);
-			if (updated.lastError) error = updated.lastError;
-			else toast.success(`Connection to ${updated.email} works (${calendars.length} calendars).`);
+			if (updated.lastError) {
+				error = updated.lastError;
+				errorReauth = updated.status === 'auth_failed';
+			} else toast.success(`Connection to ${updated.email} works (${calendars.length} calendars).`);
 		});
 	}
 
@@ -199,6 +213,7 @@
 		reauthPassword = '';
 		reauthSubmitted = false;
 		dialogError = null;
+		reauthErrorTitle = 'New password not saved';
 		reauthOpen = true;
 	}
 
@@ -206,24 +221,31 @@
 		event.preventDefault();
 		reauthSubmitted = true;
 		dialogError = null;
+		reauthErrorTitle = 'New password not saved';
 		const account = reauthAccount;
 		if (!account || showReauthError) return;
 
+		let needsPasswordFix = false;
 		const ok = await act(`${account.id}:reauth`, async () => {
 			const { account: updated } = await client.calendar.setPassword({
 				id: account.id,
 				password: reauthPassword
 			});
 			upsert(updated);
-			if (updated.lastError) error = updated.lastError;
-			else toast.success(`Signed in to ${updated.email}.`);
+			if (updated.lastError) {
+				dialogError = updated.lastError;
+				reauthErrorTitle = 'Sign-in failed';
+				needsPasswordFix = true;
+			} else toast.success(`Signed in to ${updated.email}.`);
 		});
 
 		if (!ok) {
 			dialogError = error;
 			error = null;
+			errorReauth = false;
 			return;
 		}
+		if (needsPasswordFix) return;
 
 		reauthOpen = false;
 		reauthAccount = null;
@@ -257,7 +279,7 @@
 		</div>
 		{#if loaded && accounts.length > 0}
 			<Button class="shrink-0 self-start" onclick={() => (adding = true)}>
-				<PlusIcon />Add account
+				<PlusIcon data-icon="inline-start" />Add account
 			</Button>
 		{/if}
 	</header>
@@ -266,7 +288,9 @@
 		<Alert.Root variant="destructive">
 			<WarningCircleIcon />
 			<Alert.Title>That action did not finish</Alert.Title>
-			<Alert.Description>{error} Try again, or re-auth the account with a fresh app password.</Alert.Description>
+			<Alert.Description>
+				{error}{#if errorReauth} Re-auth with a fresh app password to try again.{/if}
+			</Alert.Description>
 			<Alert.Action>
 				<Button
 					variant="ghost"
@@ -310,13 +334,14 @@
 				</Empty.Description>
 			</Empty.Header>
 			<Empty.Content>
-				<Button onclick={() => (adding = true)}><PlusIcon />Add account</Button>
+				<Button onclick={() => (adding = true)}><PlusIcon data-icon="inline-start" />Add account</Button>
 			</Empty.Content>
 		</Empty.Root>
 	{/if}
 
 	{#each accounts as account (account.id)}
 		{@const status = statuses[account.status]}
+		{@const syncResult = synced[account.id]}
 		<Card.Root>
 			<Card.Header>
 				<Card.Title class="break-all">{account.email}</Card.Title>
@@ -364,19 +389,19 @@
 						{/if}
 					</div>
 				{/if}
-				{#if synced[account.id]}
+				{#if syncResult && !(syncResult.failed && account.lastError)}
 					<p
 						class="flex items-start gap-1.5"
-						class:text-destructive={synced[account.id].failed}
-						class:text-muted-foreground={!synced[account.id].failed}
+						class:text-destructive={syncResult.failed}
+						class:text-muted-foreground={!syncResult.failed}
 						aria-live="polite"
 					>
-						{#if synced[account.id].failed}
+						{#if syncResult.failed}
 							<WarningCircleIcon class="mt-0.5 size-4 shrink-0" />
 						{:else}
 							<CheckCircleIcon class="mt-0.5 size-4 shrink-0" />
 						{/if}
-						<span>{synced[account.id].text}</span>
+						<span>{syncResult.text}</span>
 					</p>
 				{/if}
 			</Card.Content>
@@ -387,7 +412,7 @@
 					disabled={isBusy(account.id) || !account.enabled}
 					onclick={() => check(account)}
 				>
-					{#if busy === `${account.id}:check`}<Spinner />{:else}<CheckCircleIcon />{/if}
+					{#if busy === `${account.id}:check`}<Spinner data-icon="inline-start" />{:else}<CheckCircleIcon data-icon="inline-start" />{/if}
 					Test connection
 				</Button>
 				<Button
@@ -396,7 +421,7 @@
 					disabled={isBusy(account.id) || !account.enabled}
 					onclick={() => syncNow(account)}
 				>
-					{#if busy === `${account.id}:sync`}<Spinner />{:else}<ArrowsClockwiseIcon />{/if}
+					{#if busy === `${account.id}:sync`}<Spinner data-icon="inline-start" />{:else}<ArrowsClockwiseIcon data-icon="inline-start" />{/if}
 					Sync now
 				</Button>
 				<DropdownMenu.Root>
@@ -434,7 +459,12 @@
 	{/each}
 </div>
 
-<Dialog.Root bind:open={adding}>
+<Dialog.Root
+	bind:open={adding}
+	onOpenChange={(isOpen) => {
+		if (!isOpen) resetAddDialog();
+	}}
+>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title>Connect a calendar account</Dialog.Title>
@@ -534,7 +564,7 @@
 				Cancel
 			</Button>
 			<Button type="submit" form="add-calendar-account" disabled={busy === 'add'}>
-				{#if busy === 'add'}<Spinner />{/if}
+				{#if busy === 'add'}<Spinner data-icon="inline-start" />{/if}
 				Connect account
 			</Button>
 		</Dialog.Footer>
@@ -558,7 +588,7 @@
 			{#if dialogError}
 				<Alert.Root variant="destructive">
 					<WarningCircleIcon />
-					<Alert.Title>New password not saved</Alert.Title>
+					<Alert.Title>{reauthErrorTitle}</Alert.Title>
 					<Alert.Description>{dialogError}</Alert.Description>
 				</Alert.Root>
 			{/if}
@@ -593,7 +623,7 @@
 				form="reauth-calendar-account"
 				disabled={busy === `${reauthAccount?.id}:reauth`}
 			>
-				{#if busy === `${reauthAccount?.id}:reauth`}<Spinner />{/if}
+				{#if busy === `${reauthAccount?.id}:reauth`}<Spinner data-icon="inline-start" />{/if}
 				Save password
 			</Button>
 		</Dialog.Footer>

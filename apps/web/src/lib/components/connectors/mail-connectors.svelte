@@ -247,7 +247,7 @@
 
 <div class="flex flex-col gap-6">
 	<header class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-		<div class="space-y-1">
+		<div class="flex flex-col gap-1">
 			<h2 class="font-heading text-xl font-medium">Mail connectors</h2>
 			<p class="text-sm text-muted-foreground">
 				Atlas reads these inboxes over IMAP and sends replies over SMTP. Nothing sends without your
@@ -256,7 +256,7 @@
 		</div>
 		{#if loaded && accounts.length > 0}
 			<Button class="shrink-0 self-start" onclick={() => (adding = true)}>
-				<PlusIcon />Add account
+				<PlusIcon data-icon="inline-start" />Add account
 			</Button>
 		{/if}
 	</header>
@@ -280,10 +280,10 @@
 	{/if}
 
 	{#if !loaded}
-		<div class="space-y-3" aria-busy="true">
+		<div class="flex flex-col gap-3" aria-busy="true">
 			<span class="sr-only">Loading mail accounts</span>
 			{#each [1, 2] as row (row)}
-				<div class="space-y-3 rounded-xl p-4 ring-1 ring-foreground/10">
+				<div class="flex flex-col gap-3 rounded-xl p-4 ring-1 ring-foreground/10">
 					<Skeleton class="h-4 w-48 max-w-full" />
 					<Skeleton class="h-3 w-64 max-w-full" />
 					<Skeleton class="h-7 w-44 max-w-full" />
@@ -309,7 +309,7 @@
 				</Empty.Description>
 			</Empty.Header>
 			<Empty.Content>
-				<Button onclick={() => (adding = true)}><PlusIcon />Add account</Button>
+				<Button onclick={() => (adding = true)}><PlusIcon data-icon="inline-start" />Add account</Button>
 			</Empty.Content>
 		</Empty.Root>
 	{/if}
@@ -335,7 +335,7 @@
 					/>
 				</Card.Action>
 			</Card.Header>
-			<Card.Content class="space-y-2 text-sm">
+			<Card.Content class="flex flex-col gap-2 text-sm">
 				<p class="text-muted-foreground">
 					{#if account.lastSuccessAt}
 						Last synced {when(account.lastSuccessAt)}
@@ -351,7 +351,7 @@
 					{/if}
 				</p>
 				{#if account.lastError}
-					<div class="space-y-1">
+					<div class="flex flex-col gap-1">
 						<p class="flex items-start gap-1.5 text-destructive">
 							<WarningCircleIcon class="mt-0.5 size-4 shrink-0" />
 							<span>{account.lastError}</span>
@@ -386,7 +386,7 @@
 					disabled={isBusy(account.id) || !account.enabled}
 					onclick={() => check(account)}
 				>
-					{#if busy === `${account.id}:check`}<Spinner />{:else}<CheckCircleIcon />{/if}
+					{#if busy === `${account.id}:check`}<Spinner data-icon="inline-start" />{:else}<CheckCircleIcon data-icon="inline-start" />{/if}
 					Test connection
 				</Button>
 				<Button
@@ -395,7 +395,7 @@
 					disabled={isBusy(account.id) || !account.enabled}
 					onclick={() => syncNow(account)}
 				>
-					{#if busy === `${account.id}:sync`}<Spinner />{:else}<ArrowsClockwiseIcon />{/if}
+					{#if busy === `${account.id}:sync`}<Spinner data-icon="inline-start" />{:else}<ArrowsClockwiseIcon data-icon="inline-start" />{/if}
 					Sync now
 				</Button>
 				<DropdownMenu.Root>
@@ -442,7 +442,7 @@
 				never shown again.
 			</Dialog.Description>
 		</Dialog.Header>
-		<form id="add-account" class="space-y-4" onsubmit={add}>
+		<form id="add-account" class="flex flex-col gap-4" onsubmit={add}>
 			{#if dialogError}
 				<Alert.Root variant="destructive">
 					<WarningCircleIcon />
@@ -513,7 +513,7 @@
 				Cancel
 			</Button>
 			<Button type="submit" form="add-account" disabled={busy === 'add'}>
-				{#if busy === 'add'}<Spinner />{/if}
+				{#if busy === 'add'}<Spinner data-icon="inline-start" />{/if}
 				Connect account
 			</Button>
 		</Dialog.Footer>
@@ -533,7 +533,7 @@
 				Enter a new app password for {reauthAccount?.email ?? 'this account'}.
 			</Dialog.Description>
 		</Dialog.Header>
-		<form id="reauth-account" class="space-y-4" onsubmit={saveReauth}>
+		<form id="reauth-account" class="flex flex-col gap-4" onsubmit={saveReauth}>
 			{#if dialogError}
 				<Alert.Root variant="destructive">
 					<WarningCircleIcon />
@@ -572,7 +572,7 @@
 				form="reauth-account"
 				disabled={busy === `${reauthAccount?.id}:reauth`}
 			>
-				{#if busy === `${reauthAccount?.id}:reauth`}<Spinner />{/if}
+				{#if busy === `${reauthAccount?.id}:reauth`}<Spinner data-icon="inline-start" />{/if}
 				Save password
 			</Button>
 		</Dialog.Footer>
