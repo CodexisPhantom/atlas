@@ -42,12 +42,15 @@ function run(name: string, args: Record<string, unknown>) {
 const draft = { actionType: "create_task", summary: "Call Marie", payload: { to: "m@x.y" } };
 
 describe("chat approval tools", () => {
-  test("the model can only create, list, read and edit", () => {
+  test("the model has the core approval tools and the notes capability tools", () => {
     expect(Object.keys(tools).sort()).toEqual([
       "create_proposal",
       "edit_proposal",
       "get_proposal",
+      "link_note",
       "list_proposals",
+      "propose_note",
+      "search_notes",
     ]);
   });
 

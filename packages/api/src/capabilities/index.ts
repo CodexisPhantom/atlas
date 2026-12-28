@@ -1,6 +1,7 @@
 import type { Database } from "@atlas/db";
 
 import { createMailCapability } from "../mail/capability";
+import { createNotesCapability } from "../notes/capability";
 import { CapabilityRegistry } from "./registry";
 
 export { CapabilityRegistry } from "./registry";
@@ -13,5 +14,8 @@ export type CapabilityOptions = {
 
 /** Capabilities shipped with Atlas. Add a capability here and nothing in chat changes. */
 export function createCapabilityRegistry({ db, encryptionKey }: CapabilityOptions) {
-  return new CapabilityRegistry([createMailCapability({ db, encryptionKey })]);
+  return new CapabilityRegistry([
+    createMailCapability({ db, encryptionKey }),
+    createNotesCapability({ db }),
+  ]);
 }

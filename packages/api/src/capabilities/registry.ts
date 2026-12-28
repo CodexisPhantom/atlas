@@ -41,7 +41,9 @@ export class CapabilityRegistry {
   }
 
   tools(context: ToolContext): Tool[] {
-    return this.#capabilities.flatMap((capability) => capability.tools?.(context) ?? []);
+    return this.#capabilities.flatMap(
+      (capability) => capability.tools?.({ ...context, registry: this }) ?? [],
+    );
   }
 
   executors(): Record<string, Executor> {

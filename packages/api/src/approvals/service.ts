@@ -211,7 +211,14 @@ export async function decide(
       ? auditDiff(
           { summary: current.summary, payload: current.payload },
           { summary: updated.summary, payload: updated.payload },
-          { redactPaths: [...(auditRedactPreset.paths ?? []), "payload.text", "payload.html"] },
+          {
+            redactPaths: [
+              ...(auditRedactPreset.paths ?? []),
+              "payload.text",
+              "payload.html",
+              "payload.content",
+            ],
+          },
         )
       : undefined;
   return changed(updated, action, by, changes);
@@ -272,6 +279,7 @@ export async function executeProposal(
                 "result.text",
                 "result.html",
                 "result.body",
+                "result.content",
               ],
               includeAfter: true,
             },

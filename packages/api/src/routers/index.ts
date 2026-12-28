@@ -7,6 +7,7 @@ import { calendarRouter } from "./calendar";
 import { chatRouter } from "./chat";
 import { contactsRouter } from "./contacts";
 import { mailRouter } from "./mail";
+import { notesRouter } from "./notes";
 
 export const appRouter = {
   healthCheck: publicProcedure.handler(() => {
@@ -24,6 +25,7 @@ export const appRouter = {
   chat: chatRouter,
   approvals: approvalsRouter,
   mail: mailRouter,
+  notes: notesRouter,
   calendar: calendarRouter,
   contacts: contactsRouter,
 };

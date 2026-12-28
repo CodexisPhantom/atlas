@@ -3,6 +3,7 @@ import type { Database } from "@atlas/db";
 import type { z } from "zod";
 
 import type { Proposal } from "../approvals/service";
+import type { CapabilityRegistry } from "./registry";
 
 export type Tool = {
   definition: ToolDefinition;
@@ -11,6 +12,9 @@ export type Tool = {
 };
 
 export type ToolContext = { db: Database; userId: string; sessionId: string };
+
+/** Tool context with the registry that owns the capability, so tools can create proposals. */
+export type CapabilityContext = ToolContext & { registry: CapabilityRegistry };
 
 /** One approval-queue action type: its payload shape, queue preview and executor. */
 export type ProposalType = {
@@ -32,5 +36,5 @@ export type ProposalType = {
 export type Capability = {
   name: string;
   proposalTypes?: readonly ProposalType[];
-  tools?: (context: ToolContext) => readonly Tool[];
+  tools?: (context: CapabilityContext) => readonly Tool[];
 };
