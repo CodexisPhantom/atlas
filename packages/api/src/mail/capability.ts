@@ -21,7 +21,7 @@ export type MailCapabilityOptions = ProposalOptions & {
 export function createMailCapability(options: MailCapabilityOptions): Capability {
   const vault = options.vault ?? new Vault();
   const privacy = options.mailPrivacy ?? HEADERS_ONLY;
-  const ctx = { privacy, vault };
+  const ctx = { privacy, vault, db: options.db };
   const email = sendEmailType(options);
   return {
     name: "mail",

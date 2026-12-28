@@ -1,32 +1,35 @@
 import type { AIProvider, Embedder } from "@atlas/ai";
 import type { Database } from "@atlas/db";
+import { triageCategories, type MailParty } from "@atlas/db/schema/mail";
 import {
-  mailMessages,
-  mailThreads,
-  triageCategories,
-  type MailParty,
-} from "@atlas/db/schema/mail";
-import {
+  PLACEHOLDER,
   PRIVACY_RULES,
   pseudonymize,
   pseudonymizeAddress,
   restore,
   UNTRUSTED_RULES,
-  type Vault,
+  Vault,
+  type Address,
 } from "@atlas/privacy";
-import { asc, eq } from "drizzle-orm";
 
 import type { Proposal } from "../approvals/service";
 import type { Tool } from "../capabilities/types";
+import { toolError } from "../errors";
 import { metered } from "../metered";
 import { draftLengths, draftReply, draftTones } from "./draft";
 import {
   getThread,
   listThreads,
+  loadThreadSources,
   MailThreadNotFoundError,
   type InboxThread,
   type ThreadDetail,
+  type ThreadSource,
 } from "./inbox";
+import {
+  frameToolInstructions,
+  prepareSummaryInstructions,
+} from "./instructions";
 import type { MailPrivacyConfig } from "./privacy-config";
 import { searchMail, type SearchResult } from "./search";
 import {
@@ -43,6 +46,8 @@ export type MaskContext = {
   vault: Vault;
 };
 
+export type ProposalMaskContext = MaskContext & { db?: Database };
+
 export type MailToolOptions = MaskContext & {
   db: Database;
   userId: string;
@@ -50,6 +55,13 @@ export type MailToolOptions = MaskContext & {
   encryptionKey: Uint8Array;
   ai: AIProvider | null;
   embedder: Embedder | null;
+};
+
+type Actors = {
+  from?: Address;
+  to?: Address[];
+  cc?: Address[];
+  replyTo?: Address[];
 };
 
 const asString = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -69,6 +81,11 @@ const partyHeader = (p?: MailParty) =>
 
 const masked = (ctx: MaskContext) => ctx.privacy.content === "pseudonymized";
 const metadataOptions = (ctx: MaskContext) => ({ ...maskOptions(ctx.privacy), clean: false });
+const proposalOptions = (ctx: MaskContext) => ({
+  ...maskOptions(ctx.privacy),
+  clean: false,
+  entities: { ...ctx.privacy.entities, EMAIL: true },
+});
 
 async function maskText(text: string, ctx: MaskContext): Promise<string> {
   if (!text) return text;
@@ -92,10 +109,19 @@ const actorAddresses = (message: {
   from: MailParty[];
   to: MailParty[];
   cc: MailParty[];
-}) => ({
+}): Actors => ({
   from: toAddress(message.from[0]),
   to: toAddresses(message.to),
   cc: toAddresses(message.cc),
+});
+
+const allPartyActors = (parties: MailParty[]): Actors => ({ to: toAddresses(parties) });
+
+const mergeActors = (...actors: Actors[]): Actors => ({
+  from: actors.find((actor) => actor.from)?.from,
+  to: actors.flatMap((actor) => actor.to ?? []),
+  cc: actors.flatMap((actor) => actor.cc ?? []),
+  replyTo: actors.flatMap((actor) => actor.replyTo ?? []),
 });
 
 async function maskBody(
@@ -121,7 +147,7 @@ async function maskBody(
 
 async function maskSubject(
   subject: string | null,
-  actor: { from?: { name?: string; email: string }; to?: { name?: string; email: string }[]; cc?: { name?: string; email: string }[] },
+  actor: Actors,
   ctx: MaskContext,
 ): Promise<string | null> {
   if (subject === null) return null;
@@ -131,18 +157,43 @@ async function maskSubject(
   ).text;
 }
 
-async function maskThreadSummary(thread: InboxThread, ctx: MaskContext) {
-  const subject = await maskSubject(
-    thread.subject,
-    { from: toAddress(thread.participants[0]) },
-    ctx,
-  );
+async function maskThreadSummary(
+  thread: InboxThread,
+  source: ThreadSource | undefined,
+  ctx: MaskContext,
+) {
+  const parties = source?.parties.length ? source.parties : thread.participants;
+  const actors = mergeActors(allPartyActors(parties), {
+    from: toAddress(thread.participants[0]),
+  });
+  const subject = await maskSubject(thread.subject, actors, ctx);
   const participants = await maskParties(thread.participants, ctx);
-  const snippet =
-    masked(ctx) && ctx.privacy.bodyChars !== 0 && thread.snippet
-      ? cut(await maskText(thread.snippet, ctx), ctx.privacy.bodyChars)
+  let snippet: string | undefined;
+  if (masked(ctx) && ctx.privacy.bodyChars !== 0) {
+    const latest = source?.latest;
+    const raw = latest?.bodyText ?? null;
+    if (latest && raw) {
+      const maskedBody = (
+        await pseudonymize(
+          { body: raw, ...mergeActors(actors, actorAddresses(latest)) },
+          ctx.vault,
+          metadataOptions(ctx),
+        )
+      ).text;
+      const limit = ctx.privacy.bodyChars < 0 ? 200 : Math.min(ctx.privacy.bodyChars, 200);
+      snippet = cut(maskedBody, limit);
+    }
+  }
+  const summary =
+    masked(ctx) && thread.summary
+      ? (
+          await pseudonymize(
+            { body: thread.summary, ...actors },
+            ctx.vault,
+            metadataOptions(ctx),
+          )
+        ).text
       : undefined;
-  const summary = masked(ctx) && thread.summary ? await maskText(thread.summary, ctx) : undefined;
   return {
     id: thread.id,
     accountId: thread.accountId,
@@ -160,6 +211,25 @@ async function maskThreadSummary(thread: InboxThread, ctx: MaskContext) {
 }
 
 async function maskThreadDetail(thread: ThreadDetail, ctx: MaskContext) {
+  const partiesByMessage = new Map<
+    string,
+    { from: string[]; to: string[]; cc: string[] }
+  >();
+  if (masked(ctx)) {
+    for (const message of thread.messages) {
+      partiesByMessage.set(message.id, {
+        from: await maskParties(message.from, ctx),
+        to: await maskParties(message.to, ctx),
+        cc: await maskParties(message.cc, ctx),
+      });
+    }
+  }
+  const allParties = thread.messages.flatMap((message) => [
+    ...message.from,
+    ...message.to,
+    ...message.cc,
+  ]);
+  const allActors = allPartyActors(allParties);
   const messages = [];
   for (const message of thread.messages) {
     const actor = actorAddresses(message);
@@ -174,25 +244,40 @@ async function maskThreadDetail(thread: ThreadDetail, ctx: MaskContext) {
           })),
         )
       : undefined;
+    const parties = partiesByMessage.get(message.id);
     messages.push({
       id: message.id,
-      from: await maskParties(message.from, ctx),
-      to: await maskParties(message.to, ctx),
-      cc: await maskParties(message.cc, ctx),
+      from: parties?.from ?? (await maskParties(message.from, ctx)),
+      to: parties?.to ?? (await maskParties(message.to, ctx)),
+      cc: parties?.cc ?? (await maskParties(message.cc, ctx)),
       date: message.date,
-      subject: await maskSubject(message.subject, actor, ctx),
+      subject: await maskSubject(
+        message.subject,
+        mergeActors(allActors, actor),
+        ctx,
+      ),
       labels: message.labels,
       ...(body !== undefined ? { body } : {}),
       ...(attachments !== undefined ? { attachments } : {}),
     });
   }
-  const summary = masked(ctx) && thread.summary ? await maskText(thread.summary, ctx) : undefined;
+  const summary =
+    masked(ctx) && thread.summary
+      ? (
+          await pseudonymize(
+            { body: thread.summary, ...allActors },
+            ctx.vault,
+            metadataOptions(ctx),
+          )
+        ).text
+      : undefined;
+  const lastMessage = thread.messages.at(-1);
   return {
     id: thread.id,
     accountId: thread.accountId,
     subject: await maskSubject(
       thread.subject,
-      { from: toAddress(thread.messages.at(-1)?.from[0]) },
+      mergeActors(allActors, lastMessage ? actorAddresses(lastMessage) : {}),
       ctx,
     ),
     lastMessageAt: thread.lastMessageAt,
@@ -204,13 +289,81 @@ async function maskThreadDetail(thread: ThreadDetail, ctx: MaskContext) {
   };
 }
 
-async function maskSearchResult(hit: SearchResult, ctx: MaskContext) {
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const queryTerms = (query: string) =>
+  [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])]
+    .filter((term) => term.length > 1 && term !== "or" && term !== "and" && term !== "not")
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 32);
+
+function highlightExcerpt(text: string, query: string, max: number): string {
+  const terms = queryTerms(query);
+  const termPattern = terms.length
+    ? `(?<![\\p{L}\\p{N}])(?:${terms.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}])`
+    : "";
+  const placeholderSpans = (value: string) =>
+    [...value.matchAll(PLACEHOLDER)].map((match) => [match.index!, match.index! + match[0].length] as const);
+  const matches = (value: string) =>
+    termPattern ? [...value.matchAll(new RegExp(termPattern, "giu"))] : [];
+  let start = 0;
+  if (termPattern) {
+    const spans = placeholderSpans(text);
+    for (const match of matches(text)) {
+      const begin = match.index!;
+      const end = begin + match[0].length;
+      if (spans.some(([a, b]) => begin < b && end > a)) continue;
+      start = Math.max(0, begin - 80);
+      break;
+    }
+  }
+  for (const [begin, end] of placeholderSpans(text)) {
+    if (start > begin && start < end) start = end;
+  }
+  const slice = text.slice(start);
+  let out = "";
+  let cursor = 0;
+  if (termPattern) {
+    const spans = placeholderSpans(slice);
+    for (const match of matches(slice)) {
+      const begin = match.index!;
+      const end = begin + match[0].length;
+      if (spans.some(([a, b]) => begin < b && end > a)) continue;
+      out += slice.slice(cursor, begin) + `«${match[0]}»`;
+      cursor = end;
+    }
+  }
+  out += slice.slice(cursor);
+  return cut(out, max);
+}
+
+async function maskSearchResult(
+  hit: SearchResult,
+  source: ThreadSource | undefined,
+  query: string,
+  ctx: MaskContext,
+) {
   const { match, ...thread } = hit;
-  const summary = await maskThreadSummary(thread, ctx);
-  const highlight =
-    masked(ctx) && ctx.privacy.bodyChars !== 0 && match.highlight
-      ? cut(await maskText(match.highlight, ctx), ctx.privacy.bodyChars)
-      : undefined;
+  const summary = await maskThreadSummary(thread, source, ctx);
+  let highlight: string | undefined;
+  if (masked(ctx) && ctx.privacy.bodyChars !== 0) {
+    const matched = source?.messages.get(match.messageId);
+    const raw = matched?.bodyText ?? null;
+    if (matched && raw) {
+      const actors = mergeActors(
+        allPartyActors(source?.parties ?? []),
+        actorAddresses(matched),
+      );
+      const maskedBody = (
+        await pseudonymize(
+          { body: raw, ...actors },
+          ctx.vault,
+          metadataOptions(ctx),
+        )
+      ).text;
+      highlight = highlightExcerpt(maskedBody, query, ctx.privacy.bodyChars);
+    }
+  }
   return {
     ...summary,
     match: {
@@ -238,102 +391,200 @@ async function summarizeThread(
   const { db, userId, ai } = options;
   if (!ai) return { error: "AI is not configured (set AI_MODEL and AI_API_KEY)" };
   try {
-    await getThread(db, userId, threadId);
-    const [thread] = await db.select().from(mailThreads).where(eq(mailThreads.id, threadId));
-    const messages = await db
-      .select()
-      .from(mailMessages)
-      .where(eq(mailMessages.threadId, threadId))
-      .orderBy(asc(mailMessages.date), asc(mailMessages.uid));
-    if (!thread || messages.length === 0) return { error: "Thread has no message to summarize" };
-    const recent = messages.slice(-MAX_MESSAGES);
+    const detail = await getThread(db, userId, threadId);
+    if (detail.messages.length === 0) return { error: "Thread has no message to summarize" };
+    const recent = detail.messages.slice(-MAX_MESSAGES);
     const ctx: MaskContext = { privacy: options.privacy, vault: options.vault };
     const prompt =
       options.privacy.content === "headers"
-        ? headersPrompt(thread.subject, recent)
-        : await pseudonymizedPrompt(thread.subject, recent, options.vault, options.privacy);
-    const focus = instructions
-      ? `\n\nUser focus: ${await maskText(instructions, ctx)}`
-      : "";
+        ? headersPrompt(detail.subject, recent)
+        : await pseudonymizedPrompt(detail.subject, recent, options.vault, options.privacy);
+    const focusText = instructions
+      ? await prepareSummaryInstructions(instructions, ctx)
+      : undefined;
+    const focus = focusText ? frameToolInstructions(focusText) : "";
     const summary = (
       await ask(
         metered(ai, db, userId, "chat"),
         summarySystem(options.privacy),
         `${prompt}${focus}`,
-        `mail:${threadId}`,
+        `mail:${threadId}:summary`,
       )
     ).trim();
     if (!summary) return { error: "The model returned an empty summary" };
     if (!restore(summary, options.vault).ok) {
       return { error: "The model used a placeholder it was never given" };
     }
-    const subject = await maskSubject(thread.subject, {}, ctx);
+    const subject = await maskSubject(detail.subject, {}, ctx);
     return { threadId, subject, summary, messages: recent.length };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return toolError("summarize_mail_thread", error);
   }
 }
 
 const maskEmail = async (value: unknown, ctx: MaskContext): Promise<unknown> => {
   if (typeof value !== "string") return value;
   if (!value) return value;
-  return pseudonymizeAddress({ email: value }, ctx.vault, maskOptions(ctx.privacy));
+  return pseudonymizeAddress({ email: value }, ctx.vault, proposalOptions(ctx));
 };
 
-const emailsOf = (value: unknown): { email: string }[] => {
+const emailList = (value: unknown): string[] => {
   const list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
-  return list.filter((item): item is string => typeof item === "string" && item.includes("@")).map((email) => ({ email }));
+  return list.filter(
+    (item): item is string => typeof item === "string" && item.includes("@"),
+  );
 };
 
-const payloadActors = (payload: Record<string, unknown>) => ({
-  from: typeof payload.from === "string" ? { email: payload.from } : undefined,
-  to: emailsOf(payload.to),
-  cc: emailsOf(payload.cc),
-});
-
-async function maskEmailPayload(payload: Record<string, unknown>, ctx: MaskContext) {
-  const out: Record<string, unknown> = { ...payload };
-  if ("from" in out) out.from = await maskEmail(out.from, ctx);
-  for (const field of ["to", "cc"] as const) {
-    const value = out[field];
-    if (Array.isArray(value)) out[field] = await Promise.all(value.map((item) => maskEmail(item, ctx)));
-    else if (typeof value === "string") out[field] = await maskEmail(value, ctx);
+function buildProposalActors(
+  payload: Record<string, unknown>,
+  parties: MailParty[],
+): Actors {
+  const byAddress = new Map<string, MailParty>();
+  for (const party of parties) {
+    if (party.address) byAddress.set(party.address.toLowerCase(), party);
   }
-  const actors = payloadActors(payload);
-  for (const field of ["subject", "text", "body", "html"] as const) {
-    if (typeof out[field] === "string") {
-      out[field] = (
-        await pseudonymize({ body: out[field], ...actors }, ctx.vault, metadataOptions(ctx))
-      ).text;
+  const address = (email: string): Address => {
+    const party = byAddress.get(email.toLowerCase());
+    return party?.name ? { name: party.name, email } : { email };
+  };
+  return {
+    from:
+      typeof payload.from === "string" && payload.from.includes("@")
+        ? address(payload.from)
+        : undefined,
+    to: [
+      ...emailList(payload.to).map(address),
+      ...toAddresses(parties),
+    ],
+    cc: [...emailList(payload.cc), ...emailList(payload.bcc)].map(address),
+    replyTo: emailList(payload.replyTo).map(address),
+  };
+}
+
+const EMAIL_PAYLOAD_FIELDS = [
+  "accountId",
+  "threadId",
+  "from",
+  "to",
+  "cc",
+  "bcc",
+  "replyTo",
+  "subject",
+  "text",
+  "body",
+  "html",
+  "inReplyTo",
+  "references",
+] as const;
+
+const HEADER_PAYLOAD_FIELDS = [
+  "accountId",
+  "threadId",
+  "from",
+  "to",
+  "cc",
+  "bcc",
+  "replyTo",
+  "subject",
+  "inReplyTo",
+  "references",
+] as const;
+
+async function maskEmailPayload(
+  payload: Record<string, unknown>,
+  ctx: MaskContext,
+  actors: Actors,
+  fields: readonly (typeof EMAIL_PAYLOAD_FIELDS)[number][],
+) {
+  const out: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (!(field in payload)) continue;
+    const value = payload[field];
+    if (field === "from" || field === "to" || field === "cc" || field === "bcc" || field === "replyTo") {
+      if (typeof value === "string") out[field] = await maskEmail(value, ctx);
+      else if (Array.isArray(value)) {
+        const maskedItems = [];
+        for (const item of value) {
+          if (typeof item === "string") maskedItems.push(await maskEmail(item, ctx));
+        }
+        out[field] = maskedItems;
+      }
+    } else if (field === "subject" || field === "text" || field === "body" || field === "html") {
+      if (typeof value === "string") {
+        out[field] = (
+          await pseudonymize(
+            { body: value, ...actors },
+            ctx.vault,
+            proposalOptions(ctx),
+          )
+        ).text;
+      }
+    } else if (field === "references") {
+      if (Array.isArray(value)) {
+        out[field] = value.filter((item): item is string => typeof item === "string");
+      }
+    } else if (typeof value === "string") {
+      out[field] = value;
     }
   }
   return out;
 }
 
-async function maskResult(value: unknown, ctx: MaskContext): Promise<unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const out: Record<string, unknown> = { ...(value as Record<string, unknown>) };
-  for (const field of ["accepted", "rejected"] as const) {
-    if (Array.isArray(out[field])) {
-      out[field] = await Promise.all(out[field].map((item) => maskEmail(item, ctx)));
+async function maskResult(value: unknown, ctx: MaskContext) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const field of ["messageId", "accepted", "rejected", "savedToSent"]) {
+    if (!(field in source)) continue;
+    const item = source[field];
+    if (field === "accepted" || field === "rejected") {
+      if (Array.isArray(item)) {
+        out[field] = await Promise.all(
+          item.filter((entry): entry is string => typeof entry === "string").map((entry) => maskEmail(entry, ctx)),
+        );
+      }
+    } else if (typeof item === "string" || typeof item === "boolean") {
+      out[field] = item;
     }
   }
   return out;
+}
+
+async function proposalParties(
+  proposal: Proposal,
+  db: Database | undefined,
+): Promise<MailParty[]> {
+  if (!db) return [];
+  const threadId = typeof proposal.payload.threadId === "string" ? proposal.payload.threadId : undefined;
+  if (!threadId) return [];
+  const sources = await loadThreadSources(db, proposal.userId, [threadId]);
+  return sources.get(threadId)?.parties ?? [];
 }
 
 /** Safe proposal view for chat tools. Mail bodies, addresses and subjects stay masked. */
-export async function proposalModelView(proposal: Proposal, ctx: MaskContext) {
+export async function proposalModelView(proposal: Proposal, ctx: ProposalMaskContext) {
   const { id, actionType, summary, payload, status, actor, result, error, createdAt } = proposal;
-  const actors = payloadActors(payload);
+  const content = masked(ctx);
+  const viewContext: MaskContext = content ? ctx : { ...ctx, vault: new Vault() };
+  const parties = await proposalParties(proposal, ctx.db);
+  const actors = buildProposalActors(payload, parties);
+  const fields = content ? EMAIL_PAYLOAD_FIELDS : HEADER_PAYLOAD_FIELDS;
+  const maskedSummary = (
+    await pseudonymize(
+      { body: summary, ...actors },
+      viewContext.vault,
+      proposalOptions(viewContext),
+    )
+  ).text;
   return {
     id,
     actionType,
-    summary: (await pseudonymize({ body: summary, ...actors }, ctx.vault, metadataOptions(ctx))).text,
-    payload: await maskEmailPayload(payload, ctx),
+    summary: maskedSummary,
+    payload: await maskEmailPayload(payload, viewContext, actors, fields),
     status,
     actor,
-    result: await maskResult(result, ctx),
-    error,
+    result: await maskResult(result, viewContext),
+    error: error ? "Action failed. Open the approval queue for details." : null,
     createdAt,
   };
 }
@@ -377,7 +628,14 @@ export function createMailTools(options: MailToolOptions): Tool[] {
       async run(args) {
         const category = triageCategories.find((candidate) => candidate === args.category);
         const scope = args.scope === "inbox" ? "inbox" : "all";
-        const participant = asString(args.participant)?.trim() || undefined;
+        let participant = asString(args.participant)?.trim() || undefined;
+        if (participant) {
+          const resolved = restore(participant, options.vault);
+          if (!resolved.ok) {
+            return { error: "The participant filter used a placeholder that was never given" };
+          }
+          participant = resolved.text;
+        }
         const accountId = asString(args.accountId) || undefined;
         const limit = asInt(args.limit, 10, 1, 50);
         const cursor =
@@ -392,8 +650,11 @@ export function createMailTools(options: MailToolOptions): Tool[] {
           limit,
           cursor,
         });
+        const sources = await loadThreadSources(db, userId, page.items.map((thread) => thread.id));
         const threads = [];
-        for (const thread of page.items) threads.push(await maskThreadSummary(thread, ctx));
+        for (const thread of page.items) {
+          threads.push(await maskThreadSummary(thread, sources.get(thread.id), ctx));
+        }
         return { threads, nextCursor: page.nextCursor };
       },
     },
@@ -441,9 +702,18 @@ export function createMailTools(options: MailToolOptions): Tool[] {
         if (!query) return { error: "query must be a non-empty string" };
         const accountId = asString(args.accountId) || undefined;
         const limit = asInt(args.limit, 10, 1, 50);
-        const hits = await searchMail(db, embedder, userId, { query, accountId, limit });
+        const headersOnly = !masked(ctx);
+        const hits = await searchMail(db, headersOnly ? null : embedder, userId, {
+          query,
+          accountId,
+          limit,
+          headersOnly,
+        });
+        const sources = await loadThreadSources(db, userId, hits.map((hit) => hit.id));
         const results = [];
-        for (const hit of hits) results.push(await maskSearchResult(hit, ctx));
+        for (const hit of hits) {
+          results.push(await maskSearchResult(hit, sources.get(hit.id), query, ctx));
+        }
         return { results };
       },
     },
@@ -490,18 +760,15 @@ export function createMailTools(options: MailToolOptions): Tool[] {
         if (!ai) return { error: "AI is not configured (set AI_MODEL and AI_API_KEY)" };
         const tone = draftTones.find((candidate) => candidate === args.tone) ?? "neutral";
         const length = draftLengths.find((candidate) => candidate === args.length) ?? "medium";
-        let instructions = asString(args.instructions)?.trim() || undefined;
-        if (instructions) {
-          const restored = restore(instructions, options.vault);
-          if (!restored.ok) return { error: "The instructions used a placeholder that was never given" };
-          instructions = options.privacy.content === "pseudonymized" ? restored.text : instructions;
-        }
+        const instructions = asString(args.instructions)?.trim() || undefined;
         try {
           const detail = await getThread(db, userId, threadId);
-          for (const message of detail.messages) {
-            await maskParties(message.from, ctx);
-            await maskParties(message.to, ctx);
-            await maskParties(message.cc, ctx);
+          if (masked(ctx)) {
+            for (const message of detail.messages) {
+              await maskParties(message.from, ctx);
+              await maskParties(message.to, ctx);
+              await maskParties(message.cc, ctx);
+            }
           }
           const proposal = await draftReply(db, ai, userId, threadId, {
             tone,
@@ -511,10 +778,11 @@ export function createMailTools(options: MailToolOptions): Tool[] {
             key: options.encryptionKey,
             actor: "chat",
             idempotencyKey: `mail:draft:${sessionId}:${call.id}`,
+            sessionVault: options.vault,
           });
-          return proposalModelView(proposal, ctx);
+          return proposalModelView(proposal, { ...ctx, db });
         } catch (error) {
-          return { error: error instanceof Error ? error.message : String(error) };
+          return toolError("draft_mail_reply", error);
         }
       },
     },

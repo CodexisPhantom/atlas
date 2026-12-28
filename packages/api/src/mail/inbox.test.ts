@@ -196,4 +196,14 @@ describe("inbox", () => {
     expect(done.error).toBeNull();
     expect(done.thread.triageCategory).toBe("actionable");
   });
+
+  test("the participant filter escapes LIKE wildcards and matches party fields only", async () => {
+    const db = await freshDb();
+    const id = await seed(db, "u1", "mine", "2026-11-05T00:00:00Z");
+    for (const filter of ["%", "_", "name", "address", "\\"]) {
+      expect((await listThreads(db, "u1", { limit: 50, participant: filter })).items).toEqual([]);
+    }
+    const found = await listThreads(db, "u1", { limit: 50, participant: "ann@x.com" });
+    expect(found.items.map((thread) => thread.id)).toEqual([id]);
+  });
 });
