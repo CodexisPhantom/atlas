@@ -21,12 +21,12 @@ beforeAll(async () => {
   db = await createTestDb(userId);
   registry = createCapabilityRegistry({ db, encryptionKey: new Uint8Array(32) });
   registry.register({
-    name: "test_tasks",
+    name: "test_notes",
     proposalTypes: [
       {
-        actionType: "create_task",
+        actionType: "fake_create_note",
         schema: z.object({ to: z.string() }),
-        preview: () => "Task",
+        preview: () => "Note",
         async execute() {},
       },
     ],
@@ -39,16 +39,25 @@ function run(name: string, args: Record<string, unknown>) {
   return tools[name]!.run(args, { id: `call-${++calls}`, name, arguments: args }) as Promise<any>;
 }
 
-const draft = { actionType: "create_task", summary: "Call Marie", payload: { to: "m@x.y" } };
+const draft = {
+  actionType: "fake_create_note",
+  summary: "Call Marie",
+  payload: { to: "m@x.y" },
+};
 
 describe("chat approval tools", () => {
   test("exposes the approval tools and the registered capabilities' tools", () => {
     expect(Object.keys(tools).sort()).toEqual([
+      "complete_task",
       "create_proposal",
+      "create_task",
       "edit_proposal",
       "get_proposal",
       "list_events",
       "list_proposals",
+      "list_tasks",
+      "prioritize_task",
+      "set_task_due_date",
     ]);
   });
 

@@ -21,6 +21,7 @@
 		inbox: 'Inbox',
 		contacts: 'Contacts',
 		calendar: 'Calendar',
+		tasks: 'Tasks',
 		chat: 'Chat',
 		approvals: 'Approvals',
 		connectors: 'Connectors'
