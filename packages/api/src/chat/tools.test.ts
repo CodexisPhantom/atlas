@@ -48,6 +48,7 @@ const draft = {
 describe("chat approval tools", () => {
   test("exposes the approval tools and the registered capabilities' tools", () => {
     expect(Object.keys(tools).sort()).toEqual([
+      "check_conflicts",
       "complete_task",
       "create_proposal",
       "create_task",

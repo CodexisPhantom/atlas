@@ -175,6 +175,73 @@ describe("calendar router", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  test("reports conflicts for the calling user and validates the period", async () => {
+    const account = await createCalendarAccount(db, key, {
+      userId,
+      provider: "infomaniak",
+      email: "conflicts@ik.me",
+      username: "AB12345",
+      password: "password",
+    });
+    const [calendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: account.id,
+        href: "https://sync.infomaniak.com/calendars/AB12345/conflicts/",
+        name: "Personnel",
+        color: "#2E7D32FF",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const eventId = crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id: eventId,
+      accountId: account.id,
+      calendarId: calendar!.id,
+      externalId: eventId,
+      uid: eventId,
+      resourceHref: "https://example.test/conflict.ics",
+      summary: "Revue",
+      status: "CONFIRMED",
+      start: new Date("2031-01-10T09:00:00Z"),
+      end: new Date("2031-01-10T10:00:00Z"),
+      allDay: false,
+      recurring: false,
+    });
+
+    const own = await call(
+      calendarRouter.conflicts,
+      { start: "2031-01-10T09:30:00Z", end: "2031-01-10T10:30:00Z" },
+      { context: contextFor(userId) },
+    );
+    expect(own.truncated).toBe(false);
+    expect(own.conflicts).toMatchObject([
+      { id: eventId, summary: "Revue", calendar: { name: "Personnel" } },
+    ]);
+
+    const clear = await call(
+      calendarRouter.conflicts,
+      { start: "2031-01-10T10:00:00Z", end: "2031-01-10T11:00:00Z" },
+      { context: contextFor(userId) },
+    );
+    expect(clear.conflicts).toEqual([]);
+
+    const other = await call(
+      calendarRouter.conflicts,
+      { start: "2031-01-10T09:30:00Z", end: "2031-01-10T10:30:00Z" },
+      { context: contextFor("u2") },
+    );
+    expect(other.conflicts.some((event) => event.id === eventId)).toBe(false);
+
+    await expect(
+      call(
+        calendarRouter.conflicts,
+        { start: "2031-01-11", end: "2031-01-10" },
+        { context: contextFor(userId) },
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
   test("enables and removes an owned account", async () => {
     const account = await createCalendarAccount(db, key, {
       userId,

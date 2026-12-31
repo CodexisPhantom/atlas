@@ -13,6 +13,7 @@ import {
   setCalendarPassword,
 } from "../calendar/accounts";
 import { calendarErrorMessage } from "../calendar/connector";
+import { findCalendarConflicts } from "../calendar/conflicts";
 import { listCalendarEvents, parseCalendarEventRange } from "../calendar/events";
 import { CalendarNotFoundError, syncCalendarAccount } from "../calendar/sync";
 import { protectedProcedure } from "../index";
@@ -57,6 +58,21 @@ export const calendarRouter = {
       const range = parseCalendarEventRange(input.start, input.end, input.timeZone);
       if ("error" in range) throw new ORPCError("BAD_REQUEST", { message: range.error });
       return listCalendarEvents(context.db, context.session.user.id, range);
+    }),
+
+  /** Events of the caller that overlap a proposed period. Reads the mirror only. */
+  conflicts: protectedProcedure
+    .input(
+      z.object({
+        start: z.string().min(1).max(64),
+        end: z.string().min(1).max(64),
+        timeZone: z.string().max(100).optional(),
+      }),
+    )
+    .handler(({ context, input }) => {
+      const range = parseCalendarEventRange(input.start, input.end, input.timeZone);
+      if ("error" in range) throw new ORPCError("BAD_REQUEST", { message: range.error });
+      return findCalendarConflicts(context.db, context.session.user.id, range);
     }),
 
   /** Stores the account with its encrypted app password, then checks the login. */
