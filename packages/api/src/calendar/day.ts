@@ -149,10 +149,22 @@ export function periodLabel(period: CalendarPeriod, mode: CalendarMode, locale?:
 }
 
 const CALENDAR_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const CALENDAR_STATUSES = new Set(["TENTATIVE", "CONFIRMED", "CANCELLED"]);
+
+/** Returns the provider color when it is a hex value, otherwise null. */
+export function validCalendarColor(value: string | null | undefined): string | null {
+  return value && CALENDAR_COLOR.test(value) ? value : null;
+}
 
 /** Validates a provider calendar color before binding it to a style attribute. */
 export function calendarColor(value: string | null | undefined): string {
-  return value && CALENDAR_COLOR.test(value) ? value : "var(--primary)";
+  return validCalendarColor(value) ?? "var(--primary)";
+}
+
+/** Returns the RFC 5545 VEVENT status in upper case, otherwise null. */
+export function validCalendarStatus(value: string | null | undefined): string | null {
+  const status = value?.trim().toUpperCase();
+  return status && CALENDAR_STATUSES.has(status) ? status : null;
 }
 
 /** Status check shared by the page, case-insensitive like the query filter. */
