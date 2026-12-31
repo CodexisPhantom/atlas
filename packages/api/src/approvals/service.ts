@@ -228,6 +228,7 @@ export async function decide(
     throw error;
   }
   const noteSummary = current.actionType === "create_note" || current.actionType === "link_note";
+  const contactAction = current.actionType.endsWith("_contact");
   const changes =
     decision.event === "edit"
       ? auditDiff(
@@ -236,7 +237,10 @@ export async function decide(
           {
             redactPaths: [
               ...(auditRedactPreset.paths ?? []),
-              ...(noteSummary ? ["summary"] : []),
+              ...(noteSummary || contactAction ? ["summary"] : []),
+              ...(contactAction
+                ? ["payload.before", "payload.before.**", "payload.after", "payload.after.**"]
+                : []),
               "payload.text",
               "payload.html",
               "payload.content",

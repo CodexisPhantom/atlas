@@ -1,5 +1,5 @@
 import type { Database } from "@atlas/db";
-import { calAccounts, calCalendars, calEvents } from "@atlas/db/schema/calendar";
+import { calAccounts, calCalendars, calEventAttendees, calEvents } from "@atlas/db/schema/calendar";
 import { and, asc, eq, gt, gte, lt, lte, or, sql } from "drizzle-orm";
 
 import {
@@ -130,13 +130,14 @@ export function parseCalendarEventRange(
  * events match by their start. Reads Postgres only: synced events are already expanded per
  * occurrence. Cancelled events are omitted. Events from disabled accounts stay visible,
  * matching the mail mirror and the Connectors page. The calendar join enforces ownership, so
- * another user's events never appear.
+ * another user's events never appear. `excludeNonBlocking` also drops TRANSPARENT events and
+ * events the account owner declined, which do not block a proposed period.
  */
 export async function listCalendarEvents(
   db: Database,
   userId: string,
   range: CalendarEventRange,
-  options: { limit?: number } = {},
+  options: { limit?: number; includeNotes?: boolean; excludeNonBlocking?: boolean } = {},
 ): Promise<CalendarEventList> {
   const limit = Math.min(
     Math.max(options.limit ?? DEFAULT_CALENDAR_EVENT_LIMIT, 1),
@@ -156,6 +157,25 @@ export async function listCalendarEvents(
         and(lte(calEvents.end, calEvents.start), gte(calEvents.start, from)),
       ),
     );
+  const conditions = [
+    eq(calAccounts.userId, userId),
+    sql`(${calEvents.status} is null or upper(${calEvents.status}) <> 'CANCELLED')`,
+    or(
+      and(eq(calEvents.allDay, false), overlaps(range.start, range.end)),
+      and(eq(calEvents.allDay, true), overlaps(allDayStart, allDayEnd)),
+    ),
+  ];
+  if (options.excludeNonBlocking) {
+    conditions.push(
+      eq(calEvents.transparent, false),
+      sql`not exists (
+        select 1 from ${calEventAttendees}
+        where ${calEventAttendees.eventId} = ${calEvents.id}
+          and upper(coalesce(${calEventAttendees.status}, '')) = 'DECLINED'
+          and atlas_normalize_email(${calEventAttendees.email}) = atlas_normalize_email(${calAccounts.email})
+      )`,
+    );
+  }
   const rows = await db
     .select({
       id: calEvents.id,
@@ -179,16 +199,7 @@ export async function listCalendarEvents(
         eq(calCalendars.accountId, calEvents.accountId),
       ),
     )
-    .where(
-      and(
-        eq(calAccounts.userId, userId),
-        sql`(${calEvents.status} is null or upper(${calEvents.status}) <> 'CANCELLED')`,
-        or(
-          and(eq(calEvents.allDay, false), overlaps(range.start, range.end)),
-          and(eq(calEvents.allDay, true), overlaps(allDayStart, allDayEnd)),
-        ),
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(asc(calEvents.start), asc(calEvents.end), asc(calEvents.id))
     .limit(limit + 1);
 
@@ -208,6 +219,12 @@ export async function listCalendarEvents(
       color: row.calendarColor,
     },
   }));
+  if (options.includeNotes === false) {
+    return {
+      events: events.map((event) => ({ ...event, notes: [] })),
+      truncated,
+    };
+  }
   const notes = await notesForEvents(
     db,
     userId,

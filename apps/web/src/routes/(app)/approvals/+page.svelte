@@ -21,8 +21,76 @@
 	type Proposal = Awaited<ReturnType<typeof client.approvals.list>>[number];
 	// Chat-made proposals can carry `to` as a string and `body` instead of `text`, so read loosely.
 	type SendEmail = { from?: string; to?: string | string[]; cc?: string | string[]; subject?: string; text?: string; body?: string };
+	type ContactField = { value?: string; type?: string };
+	type ContactSnapshot = {
+		displayName?: string;
+		firstName?: string | null;
+		lastName?: string | null;
+		organization?: string | null;
+		emails?: ContactField[];
+		phones?: ContactField[];
+		notes?: string | null;
+	};
 	const list = (value: unknown) =>
 		(Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : []).map(String);
+	const snapshot = (value: unknown): ContactSnapshot | null =>
+		value && typeof value === 'object' && !Array.isArray(value) ? (value as ContactSnapshot) : null;
+	const textOf = (value: unknown) =>
+		typeof value === 'string' ? value : value == null ? '' : String(value);
+	const fieldList = (fields: unknown) => {
+		const items = Array.isArray(fields)
+			? fields
+			: typeof fields === 'string' && fields
+				? [fields]
+				: [];
+		return (
+			items
+				.map((field) => {
+					if (typeof field === 'string') return field.trim();
+					if (!field || typeof field !== 'object') return '';
+					const value = (field as ContactField).value;
+					const type = (field as ContactField).type;
+					if (typeof value !== 'string' || !value.trim()) return '';
+					return typeof type === 'string' && type.trim() ? `${value} (${type})` : value;
+				})
+				.filter(Boolean)
+				.join(', ') || 'none'
+		);
+	};
+	const contactLines = (contact: ContactSnapshot): [string, string][] => [
+		['Name', textOf(contact.displayName) || 'none'],
+		...(typeof contact.firstName === 'string' && contact.firstName
+			? ([['First name', contact.firstName]] as [string, string][])
+			: []),
+		...(typeof contact.lastName === 'string' && contact.lastName
+			? ([['Last name', contact.lastName]] as [string, string][])
+			: []),
+		['Emails', fieldList(contact.emails)],
+		['Phones', fieldList(contact.phones)],
+		['Organization', textOf(contact.organization) || 'none'],
+		...(typeof contact.notes === 'string' && contact.notes
+			? ([['Notes', contact.notes]] as [string, string][])
+			: [])
+	];
+	const contactDiff = (
+		before: ContactSnapshot,
+		after: ContactSnapshot
+	): [string, string, string][] =>
+		(
+			[
+				['Name', textOf(before.displayName) || 'none', textOf(after.displayName) || 'none'],
+				['First name', textOf(before.firstName) || 'none', textOf(after.firstName) || 'none'],
+				['Last name', textOf(before.lastName) || 'none', textOf(after.lastName) || 'none'],
+				['Emails', fieldList(before.emails), fieldList(after.emails)],
+				['Phones', fieldList(before.phones), fieldList(after.phones)],
+				[
+					'Organization',
+					textOf(before.organization) || 'none',
+					textOf(after.organization) || 'none'
+				],
+				['Notes', textOf(before.notes) || 'none', textOf(after.notes) || 'none']
+			] as [string, string, string][]
+		).filter(([, oldValue, newValue]) => oldValue !== newValue);
 
 	const queryClient = useQueryClient();
 	const listKey = orpc.approvals.list.queryKey();
@@ -39,7 +107,7 @@
 	let editing = $state<{ id: string; summary: string; payload: string } | null>(null);
 	let editError = $state<string | null>(null);
 	let rejecting = $state<string | null>(null);
-	let approving = $state<{ id: string; updatedAt: Proposal['updatedAt'] } | null>(null);
+	let approving = $state<{ id: string; updatedAt: Proposal['updatedAt']; actionType: string } | null>(null);
 	let liveError = $state<string | null>(null);
 	let copied = $state<string | null>(null);
 	let expanded = $state<Record<string, boolean>>({});
@@ -75,7 +143,10 @@
 		create_task: 'Create task',
 		prioritize_task: 'Prioritize task',
 		set_task_due_date: 'Set due date',
-		complete_task: 'Complete task'
+		complete_task: 'Complete task',
+		create_contact: 'Create contact',
+		edit_contact: 'Edit contact',
+		delete_contact: 'Delete contact'
 	};
 	const actionLabel = (actionType: string) =>
 		actionLabels[actionType] ?? actionType.replaceAll('_', ' ');
@@ -109,10 +180,16 @@
 	}
 
 	function onApproveClick(proposal: Proposal) {
-		if (proposal.actionType === 'send_email') {
-			approving = { id: proposal.id, updatedAt: proposal.updatedAt };
+		if (proposal.actionType === 'send_email' || proposal.actionType === 'delete_contact') {
+			approving = {
+				id: proposal.id,
+				updatedAt: proposal.updatedAt,
+				actionType: proposal.actionType
+			};
 		} else approve(proposal);
 	}
+
+	const approvingDeleteContact = $derived(approving?.actionType === 'delete_contact');
 
 	function confirmApprove() {
 		const proposal = approving;
@@ -206,6 +283,67 @@
 						</Button>
 					{/if}
 				</div>
+			{:else if proposal.actionType.endsWith('_contact')}
+				{@const before = snapshot(proposal.payload.before)}
+				{@const after = snapshot(proposal.payload.after)}
+				{#if before && !after}
+					<p class="text-xs text-muted-foreground">Removes the address book entry.</p>
+					<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+						{#each contactLines(before) as [label, value] (label)}
+							<dt class="text-muted-foreground">{label}</dt>
+							<dd class={label === 'Notes' ? 'wrap-break-word whitespace-pre-wrap' : 'break-all'}>{value}</dd>
+						{/each}
+					</dl>
+				{:else if !before && after}
+					<p class="text-xs text-muted-foreground">New contact.</p>
+					<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+						{#each contactLines(after) as [label, value] (label)}
+							<dt class="text-muted-foreground">{label}</dt>
+							<dd class={label === 'Notes' ? 'wrap-break-word whitespace-pre-wrap' : 'break-all'}>{value}</dd>
+						{/each}
+					</dl>
+				{:else if before && after}
+					{@const changes = contactDiff(before, after)}
+					{#if changes.length}
+						<div class="flex flex-col gap-3 text-sm">
+							{#each changes as [label, oldValue, newValue] (label)}
+								<div class="rounded-lg border bg-muted/40 px-3 py-2">
+									<span class="text-xs text-muted-foreground">{label}</span>
+									<dl class="mt-1 flex flex-col gap-1">
+										<div class="flex flex-col gap-0.5">
+											<dt class="text-xs text-muted-foreground">Before</dt>
+											<dd
+												class={label === 'Notes'
+													? 'wrap-break-word whitespace-pre-wrap text-muted-foreground'
+													: 'break-all text-muted-foreground'}
+											>
+												<del>{oldValue}</del>
+											</dd>
+										</div>
+										<div class="flex flex-col gap-0.5">
+											<dt class="text-xs text-muted-foreground">After</dt>
+											<dd
+												class={label === 'Notes'
+													? 'wrap-break-word whitespace-pre-wrap font-medium'
+													: 'break-all font-medium'}
+											>
+												<ins class="no-underline">{newValue}</ins>
+											</dd>
+										</div>
+									</dl>
+								</div>
+							{/each}
+						</div>
+					{:else if proposal.preview}
+						<p class="whitespace-pre-wrap rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+							{proposal.preview}
+						</p>
+					{:else}
+						<p class="text-xs text-muted-foreground">No changes in this proposal.</p>
+					{/if}
+				{:else if proposal.preview}
+					<p class="whitespace-pre-wrap rounded-lg border bg-muted/40 px-3 py-2 text-sm">{proposal.preview}</p>
+				{/if}
 			{:else}
 				{@const json = JSON.stringify(proposal.payload, null, 2)}
 				{#if proposal.preview}
@@ -379,8 +517,10 @@
 
 <ConfirmDialog
 	bind:open={() => approving !== null, (isOpen) => !isOpen && (approving = null)}
-	title="Send this email?"
-	description="Approving sends the message immediately. Sending cannot be undone."
-	confirmLabel="Send email"
+	title={approvingDeleteContact ? 'Delete this contact?' : 'Send this email?'}
+	description={approvingDeleteContact
+		? 'Approving removes the address book entry from the provider. Mail history stays.'
+		: 'Approving sends the message immediately. Sending cannot be undone.'}
+	confirmLabel={approvingDeleteContact ? 'Delete contact' : 'Send email'}
 	onconfirm={confirmApprove}
 />

@@ -117,6 +117,8 @@ export const calEvents = pgTable(
     start: timestamp("start").notNull(),
     end: timestamp("end").notNull(),
     allDay: boolean("all_day").notNull().default(false),
+    /** True when the event has TRANSP:TRANSPARENT (free), so it does not block a period. */
+    transparent: boolean("transparent").notNull().default(false),
     /** True when the occurrence belongs to a recurring series. */
     recurring: boolean("recurring").notNull().default(false),
     organizer: jsonb("organizer").$type<CalOrganizer>(),

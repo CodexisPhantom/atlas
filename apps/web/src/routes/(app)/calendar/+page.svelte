@@ -14,6 +14,7 @@
 		periodRange,
 		type CalendarMode
 	} from '@atlas/api/calendar/day';
+	import { conflictingEventIds } from '@atlas/api/calendar/overlaps';
 	import {
 		addDaysToKey,
 		addMonthsToKey,
@@ -29,6 +30,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
+	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { client } from '#lib/orpc.js';
 
 	type EventItem = Awaited<ReturnType<typeof client.calendar.events>>['events'][number];
@@ -147,7 +149,7 @@
 		<div class="flex flex-col gap-1">
 			<h1 class="font-heading text-2xl font-medium">Calendar</h1>
 			<p class="text-sm text-muted-foreground">
-				Events from your synced calendars, grouped by day.
+				Events from your synced calendars, grouped by day, with overlapping events marked.
 			</p>
 		</div>
 		<Button
@@ -232,6 +234,7 @@
 		<div class="flex flex-col gap-6">
 			{#each groups as group (group.key)}
 				{@const dayId = `day-${group.key}`}
+				{@const dayConflictIds = conflictingEventIds(group.events, timeZone)}
 				<section class="grid gap-3 sm:grid-cols-[5rem_1fr] sm:gap-5" aria-labelledby={dayId}>
 					<div class="flex items-baseline gap-2 sm:flex-col sm:gap-0">
 						<time
@@ -273,9 +276,19 @@
 								<Item.Content class="min-w-0">
 									<Item.Title class="w-full justify-between gap-2">
 										<span class="min-w-0 truncate">{event.summary || '(no title)'}</span>
-										{#if event.recurring}
-											<Badge variant="outline">Repeats</Badge>
-										{/if}
+										<span class="flex shrink-0 items-center gap-1">
+											{#if dayConflictIds.has(event.id)}
+												<Tooltip.Root>
+													<Tooltip.Trigger>
+														<Badge variant="destructive">Conflict</Badge>
+													</Tooltip.Trigger>
+													<Tooltip.Content>Overlaps another event</Tooltip.Content>
+												</Tooltip.Root>
+											{/if}
+											{#if event.recurring}
+												<Badge variant="outline">Repeats</Badge>
+											{/if}
+										</span>
 									</Item.Title>
 									{#if event.location || tentative}
 										<Item.Description class="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -313,7 +326,8 @@
 			{/each}
 			{#if truncated}
 				<p class="text-xs text-muted-foreground">
-					Showing the first {events.length} events. Narrow the period to see the rest.
+					Showing the first {events.length} events. Conflicts cover only the events shown.
+					Narrow the period to see the rest.
 				</p>
 			{/if}
 		</div>

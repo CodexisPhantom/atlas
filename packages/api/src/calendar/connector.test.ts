@@ -109,6 +109,7 @@ describe("CalDAV connector against hand-written Infomaniak fixtures", () => {
         description: "Discuter du projet Atlas",
         location: "Genève",
         status: "CONFIRMED",
+        transparent: false,
         organizer: { email: "marie@example.ch", name: "Marie Dupont" },
       });
       expect(lunch.attendees).toEqual([
@@ -156,6 +157,13 @@ describe("CalDAV connector against hand-written Infomaniak fixtures", () => {
         start: "2026-11-23T09:00:00.000Z",
         end: "2026-11-23T10:00:00.000Z",
       });
+
+      const { events: teamEvents } = await connector.fetchEvents(
+        `${server.url}calendars/AB12345/team/`,
+        { start: queryStart, end: queryEnd },
+      );
+      const standup = teamEvents.find((event) => event.uid === "team-standup@example.ch")!;
+      expect(standup.transparent).toBe(true);
 
       const offsite = events.find((event) => event.uid === "offsite@example.ch")!;
       expect(offsite).toMatchObject({

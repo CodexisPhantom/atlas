@@ -1,7 +1,12 @@
 import type { Database } from "@atlas/db";
 import { user } from "@atlas/db/schema/auth";
 import { calAccounts, calCalendars, calEventAttendees, calEvents } from "@atlas/db/schema/calendar";
-import { cardAccounts, contacts, type ContactPhone } from "@atlas/db/schema/contacts";
+import {
+  cardAccounts,
+  contacts,
+  type ContactEmail,
+  type ContactPhone,
+} from "@atlas/db/schema/contacts";
 import { mailAccounts, mailMessages, mailThreads } from "@atlas/db/schema/mail";
 import { and, arrayOverlaps, asc, desc, eq, sql } from "drizzle-orm";
 
@@ -51,6 +56,8 @@ export type ContactListItem = {
   lastInteractionAt: Date | null;
   possibleMatches: PossibleMatch[];
   possibleMatchCount: number;
+  /** Every contacts.id row merged into this person. Empty for mail-only contacts. */
+  cardIds: string[];
 };
 
 export type ContactListPage = {
@@ -70,12 +77,25 @@ export type ContactEvent = {
   calendarName: string;
 };
 
+export type ContactCardSummary = {
+  id: string;
+  accountId: string;
+  addressBook: string;
+  displayName: string;
+  firstName: string | null;
+  lastName: string | null;
+  organization: string | null;
+  emails: ContactEmail[];
+  phones: ContactPhone[];
+  notes: string | null;
+};
+
 export type ContactDetail = ContactListItem & {
   firstName: string | null;
   lastName: string | null;
   notes: string | null;
-  /** Every contacts.id row merged into this person. Empty for mail-only contacts. */
-  cardIds: string[];
+  /** The address-book entries behind this person. Empty for mail-only contacts. */
+  cards: ContactCardSummary[];
   threads: InboxThread[];
   hasMoreThreads: boolean;
   events: ContactEvent[];
@@ -155,6 +175,15 @@ async function loadPeople(db: Database, userId: string): Promise<DirectoryPerson
   });
 }
 
+function cardDisplayName(card: DirectoryCard): string {
+  return (
+    card.displayName?.trim() ||
+    [card.firstName, card.lastName].filter(Boolean).join(" ").trim() ||
+    card.emails[0]?.value ||
+    card.externalId
+  );
+}
+
 function toListItem(person: DirectoryPerson, matches: PossibleMatches): ContactListItem {
   return {
     id: person.id,
@@ -167,7 +196,31 @@ function toListItem(person: DirectoryPerson, matches: PossibleMatches): ContactL
     lastInteractionAt: person.lastInteractionAt,
     possibleMatches: matches.items,
     possibleMatchCount: matches.total,
+    cardIds: person.cards.map((card) => card.id),
   };
+}
+
+/** One merged contact by its person id, without threads, events or notes. */
+export async function findContactSummary(
+  db: Database,
+  userId: string,
+  id: string,
+): Promise<ContactListItem | null> {
+  const people = await loadPeople(db, userId);
+  const person = people.find((candidate) => candidate.id === id);
+  return person ? toListItem(person, EMPTY_MATCHES) : null;
+}
+
+/** Every merged contact matching a search query, for exact name resolution. */
+export async function listMatchingContacts(
+  db: Database,
+  userId: string,
+  query: string,
+): Promise<ContactListItem[]> {
+  const people = await loadPeople(db, userId);
+  const trimmed = query.trim();
+  const filtered = trimmed ? people.filter((person) => matchesQuery(person, trimmed)) : people;
+  return filtered.map((person) => toListItem(person, EMPTY_MATCHES));
 }
 
 /** Searches the merged address-book and mail list, one entry per person. */
@@ -286,7 +339,19 @@ export async function getContact(db: Database, userId: string, id: string): Prom
   const people = await loadPeople(db, userId);
   const person = people.find((candidate) => candidate.id === id);
   if (!person) throw new ContactNotFoundError();
-  const cardIds = person.cards.map((card) => card.id).toSorted();
+  const cardIds = person.cards.map((card) => card.id);
+  const cards: ContactCardSummary[] = person.cards.map((card) => ({
+    id: card.id,
+    accountId: card.accountId,
+    addressBook: card.addressBook,
+    displayName: cardDisplayName(card),
+    firstName: card.firstName,
+    lastName: card.lastName,
+    organization: card.organization,
+    emails: card.emails,
+    phones: card.phones,
+    notes: card.notes,
+  }));
   const [threadPage, events, linkedNotes] = await Promise.all([
     contactThreads(db, userId, person.matchEmails),
     contactEvents(db, userId, person.matchEmails),
@@ -298,7 +363,7 @@ export async function getContact(db: Database, userId: string, id: string): Prom
     firstName: person.firstName,
     lastName: person.lastName,
     notes: person.notes,
-    cardIds,
+    cards,
     lastInteractionAt: lastInteraction(person.lastInteractionAt, events),
     threads: threadPage.threads,
     hasMoreThreads: threadPage.hasMoreThreads,
