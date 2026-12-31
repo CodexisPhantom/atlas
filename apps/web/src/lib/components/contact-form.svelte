@@ -11,7 +11,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 
 	type FieldValue = { value: string; type?: string };
-	type Row = { value: string; type: string };
+	type Row = { id: string; value: string; type: string };
 	type ContactDraft = {
 		displayName: string;
 		firstName: string;
@@ -47,11 +47,13 @@
 		onsubmit: (draft: ContactDraft) => void;
 	} = $props();
 
+	let rowId = 0;
+	const newRow = (value = '', type = ''): Row => ({ id: `row-${++rowId}`, value, type });
 	const rows = (fields: FieldValue[] | undefined): Row[] => {
 		const list = (fields ?? [])
 			.filter((field) => field.value.trim())
-			.map((field) => ({ value: field.value, type: field.type ?? '' }));
-		return list.length ? list : [{ value: '', type: '' }];
+			.map((field) => newRow(field.value, field.type ?? ''));
+		return list.length ? list : [newRow()];
 	};
 
 	const seed = untrack(() => initial);
@@ -65,8 +67,18 @@
 	let submitted = $state(false);
 
 	const emailPattern = /^[^\s@]+@[^\s@]+$/;
+	const typePattern = /^[A-Za-z0-9-]+$/;
+	const typeMessage = 'Use letters, numbers and hyphens for the type.';
 	const clean = (value: string) => value.trim();
+	const validType = (value: string) =>
+		value
+			.split(',')
+			.map((token) => token.trim())
+			.filter(Boolean)
+			.every((token) => typePattern.test(token));
+	const invalidType = (row: Row) => Boolean(clean(row.value) && clean(row.type) && !validType(clean(row.type)));
 	const filledEmails = $derived(emails.filter((row) => clean(row.value)));
+	const filledPhones = $derived(phones.filter((row) => clean(row.value)));
 	const hasName = $derived(Boolean(clean(displayName) || clean(firstName) || clean(lastName)));
 	const nameError = $derived(!hasName && filledEmails.length === 0 ? 'Add a name or an email address.' : null);
 	const emailError = $derived(
@@ -74,19 +86,23 @@
 			? 'Enter each email as name@example.com.'
 			: null
 	);
+	const emailTypeError = $derived(filledEmails.some(invalidType) ? typeMessage : null);
+	const phoneTypeError = $derived(filledPhones.some(invalidType) ? typeMessage : null);
 	const showNameError = $derived(submitted && nameError !== null);
 	const showEmailError = $derived(submitted && emailError !== null);
+	const showEmailTypeError = $derived(submitted && emailTypeError !== null);
+	const showPhoneTypeError = $derived(submitted && phoneTypeError !== null);
 
 	function addRow(list: Row[], type: 'emails' | 'phones') {
-		const next = [...list, { value: '', type: '' }];
+		const next = [...list, newRow()];
 		if (type === 'emails') emails = next;
 		else phones = next;
 	}
 
-	function removeRow(index: number, type: 'emails' | 'phones') {
+	function removeRow(id: string, type: 'emails' | 'phones') {
 		const list = type === 'emails' ? emails : phones;
-		const next = list.filter((_, position) => position !== index);
-		const safe = next.length ? next : [{ value: '', type: '' }];
+		const next = list.filter((row) => row.id !== id);
+		const safe = next.length ? next : [newRow()];
 		if (type === 'emails') emails = safe;
 		else phones = safe;
 	}
@@ -104,7 +120,7 @@
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		submitted = true;
-		if (nameError || emailError) return;
+		if (nameError || emailError || emailTypeError || phoneTypeError) return;
 		onsubmit({
 			displayName: clean(displayName),
 			firstName: clean(firstName),
@@ -117,7 +133,7 @@
 	}
 </script>
 
-<form class="flex flex-col gap-4" onsubmit={submit}>
+<form class="flex flex-col gap-4" novalidate onsubmit={submit}>
 	{#if error}
 		<Alert.Root variant="destructive">
 			<WarningCircleIcon />
@@ -177,9 +193,9 @@
 			/>
 		</Field.Field>
 
-		<Field.Field data-invalid={showEmailError ? 'true' : undefined}>
+		<Field.Set>
 			<div class="flex items-center justify-between gap-2">
-				<Field.Label>Emails</Field.Label>
+				<Field.Legend variant="label">Emails</Field.Legend>
 				<Button
 					variant="ghost"
 					size="xs"
@@ -190,44 +206,55 @@
 				</Button>
 			</div>
 			<div class="flex flex-col gap-2">
-				{#each emails as row, index (index)}
-					<div class="flex gap-2">
-						<Input
-							type="email"
-							placeholder="marie@example.com"
-							aria-label={`Email ${index + 1}`}
-							aria-invalid={showEmailError && row.value.trim() !== '' && !emailPattern.test(row.value.trim())}
-							disabled={busy}
-							bind:value={row.value}
-						/>
-						<Input
-							type="text"
-							placeholder="work"
-							class="w-24"
-							aria-label={`Email ${index + 1} type`}
-							disabled={busy}
-							bind:value={row.type}
-						/>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={`Remove email ${index + 1}`}
-							disabled={busy}
-							onclick={() => removeRow(index, 'emails')}
-						>
-							<TrashIcon />
-						</Button>
-					</div>
+				{#each emails as row, index (row.id)}
+					<Field.Field
+						data-invalid={(showEmailError && row.value.trim() !== '' && !emailPattern.test(row.value.trim())) ||
+						(showEmailTypeError && invalidType(row))
+							? 'true'
+							: undefined}
+					>
+						<div class="flex gap-2">
+							<Input
+								type="email"
+								placeholder="marie@example.com"
+								aria-label={`Email ${index + 1}`}
+								aria-invalid={showEmailError && row.value.trim() !== '' && !emailPattern.test(row.value.trim())}
+								disabled={busy}
+								bind:value={row.value}
+							/>
+							<Input
+								type="text"
+								placeholder="work"
+								class="w-24"
+								aria-label={`Email ${index + 1} type`}
+								aria-invalid={showEmailTypeError && invalidType(row)}
+								disabled={busy}
+								bind:value={row.type}
+							/>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={`Remove email ${index + 1}`}
+								disabled={busy}
+								onclick={() => removeRow(row.id, 'emails')}
+							>
+								<TrashIcon />
+							</Button>
+						</div>
+					</Field.Field>
 				{/each}
 			</div>
 			{#if showEmailError}
 				<Field.Error>{emailError}</Field.Error>
 			{/if}
-		</Field.Field>
+			{#if showEmailTypeError}
+				<Field.Error>{emailTypeError}</Field.Error>
+			{/if}
+		</Field.Set>
 
-		<Field.Field>
+		<Field.Set>
 			<div class="flex items-center justify-between gap-2">
-				<Field.Label>Phones</Field.Label>
+				<Field.Legend variant="label">Phones</Field.Legend>
 				<Button
 					variant="ghost"
 					size="xs"
@@ -238,36 +265,42 @@
 				</Button>
 			</div>
 			<div class="flex flex-col gap-2">
-				{#each phones as row, index (index)}
-					<div class="flex gap-2">
-						<Input
-							type="tel"
-							placeholder="+41 79 555 01 01"
-							aria-label={`Phone ${index + 1}`}
-							disabled={busy}
-							bind:value={row.value}
-						/>
-						<Input
-							type="text"
-							placeholder="mobile"
-							class="w-24"
-							aria-label={`Phone ${index + 1} type`}
-							disabled={busy}
-							bind:value={row.type}
-						/>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label={`Remove phone ${index + 1}`}
-							disabled={busy}
-							onclick={() => removeRow(index, 'phones')}
-						>
-							<TrashIcon />
-						</Button>
-					</div>
+				{#each phones as row, index (row.id)}
+					<Field.Field data-invalid={showPhoneTypeError && invalidType(row) ? 'true' : undefined}>
+						<div class="flex gap-2">
+							<Input
+								type="tel"
+								placeholder="+41 79 555 01 01"
+								aria-label={`Phone ${index + 1}`}
+								disabled={busy}
+								bind:value={row.value}
+							/>
+							<Input
+								type="text"
+								placeholder="mobile"
+								class="w-24"
+								aria-label={`Phone ${index + 1} type`}
+								aria-invalid={showPhoneTypeError && invalidType(row)}
+								disabled={busy}
+								bind:value={row.type}
+							/>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								aria-label={`Remove phone ${index + 1}`}
+								disabled={busy}
+								onclick={() => removeRow(row.id, 'phones')}
+							>
+								<TrashIcon />
+							</Button>
+						</div>
+					</Field.Field>
 				{/each}
 			</div>
-		</Field.Field>
+			{#if showPhoneTypeError}
+				<Field.Error>{phoneTypeError}</Field.Error>
+			{/if}
+		</Field.Set>
 
 		<Field.Field>
 			<Field.Label for="contact-notes">Notes</Field.Label>

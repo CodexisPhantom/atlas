@@ -149,10 +149,19 @@ describe("chat email proposals", () => {
 
   test("an invalid payload reports every field and proposes nothing", async () => {
     const before = (await run("list_proposals", {})).proposals.length;
-    const { error } = await email({ to: ["Marie"], subject: "Friday", body: "See you then." });
+    const { error } = await email({ to: ["bad@"], subject: "Friday", body: "See you then." });
     expect(error).toContain("to.0");
     expect(error).toContain("text");
     expect((await run("list_proposals", {})).proposals).toHaveLength(before);
+  });
+
+  test("a recipient name with no matching contact says so", async () => {
+    const result = await email({
+      to: ["Nobody Here"],
+      subject: "Friday",
+      text: "See you then.",
+    });
+    expect(result).toEqual({ error: expect.stringContaining("No contact matches \"Nobody Here\"") });
   });
 
   test("with several accounts the model has to name one", async () => {

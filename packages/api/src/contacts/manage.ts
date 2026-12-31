@@ -18,13 +18,31 @@ import {
   type CardConnector,
   type ContactCard,
 } from "./connector";
-import { ContactNotFoundError, listContacts, type ContactListItem } from "./directory";
+import {
+  ContactNotFoundError,
+  findContactSummary,
+  listContacts,
+  listMatchingContacts,
+  type ContactListItem,
+} from "./directory";
 import { foldName, normalizeEmail } from "./merge";
 import { removeMirrorContact, upsertMirrorContact, withAccountSyncLock } from "./sync";
 import type { ContactDraft, ParsedVCard } from "./vcard";
 
 /** A change the agent or a surface asked for before any provider write happens. */
 export class ContactChangeError extends SafeToolError {}
+
+const TYPE_TOKEN = /^[A-Za-z0-9-]+$/;
+const TYPE_MESSAGE = "Use letters, numbers and hyphens for the type";
+const fieldTypeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(50)
+  .refine((value) => {
+    const tokens = value.split(",").map((token) => token.trim()).filter(Boolean);
+    return tokens.length > 0 && tokens.every((token) => TYPE_TOKEN.test(token));
+  }, TYPE_MESSAGE);
 
 const emailString = z
   .string()
@@ -38,7 +56,7 @@ const emailFieldInput = z.union([
   emailString.transform((value) => ({ value })),
   z.object({
     value: emailString,
-    type: z.string().trim().min(1).max(50).optional(),
+    type: fieldTypeSchema.optional(),
   }),
 ]);
 
@@ -46,7 +64,7 @@ const phoneFieldInput = z.union([
   phoneString.transform((value) => ({ value })),
   z.object({
     value: phoneString,
-    type: z.string().trim().min(1).max(50).optional(),
+    type: fieldTypeSchema.optional(),
   }),
 ]);
 
@@ -65,10 +83,26 @@ export type ContactInput = z.infer<typeof contactInputSchema>;
 
 const snapshotFieldSchema = z.object({
   value: z.string().trim().min(1).max(320),
-  type: z.string().trim().min(1).max(50).optional(),
+  type: fieldTypeSchema.optional(),
 });
 
-/** The stored shape of a contact on both sides of a proposal. */
+/** The stored shape of a synced contact: provider data can exceed the write limits. */
+const storedFieldSchema = z.object({
+  value: z.string(),
+  type: z.string().optional(),
+});
+
+export const storedContactSnapshotSchema = z.object({
+  displayName: z.string().min(1),
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+  organization: z.string().nullable(),
+  emails: z.array(storedFieldSchema),
+  phones: z.array(storedFieldSchema),
+  notes: z.string().nullable(),
+});
+
+/** The write shape of a contact on both sides of a proposal. */
 export const contactSnapshotSchema = z.object({
   displayName: z.string().trim().min(1).max(500),
   firstName: z.string().trim().max(200).nullable(),
@@ -79,7 +113,57 @@ export const contactSnapshotSchema = z.object({
   notes: z.string().trim().max(10_000).nullable(),
 });
 
-export type ContactSnapshot = z.infer<typeof contactSnapshotSchema>;
+export type ContactSnapshot = z.infer<typeof storedContactSnapshotSchema>;
+
+const writeFieldSchemas = {
+  displayName: contactSnapshotSchema.shape.displayName,
+  firstName: contactSnapshotSchema.shape.firstName,
+  lastName: contactSnapshotSchema.shape.lastName,
+  organization: contactSnapshotSchema.shape.organization,
+  emails: contactSnapshotSchema.shape.emails,
+  phones: contactSnapshotSchema.shape.phones,
+  notes: contactSnapshotSchema.shape.notes,
+};
+const snapshotFieldKeys = Object.keys(writeFieldSchemas) as (keyof ContactSnapshot)[];
+
+function fieldValueEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a === undefined || b === undefined) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => fieldValueEqual(item, b[index]));
+  }
+  if (Array.isArray(a) || Array.isArray(b)) return false;
+  if (typeof a === "object" && typeof b === "object") {
+    const left = a as Record<string, unknown>;
+    const right = b as Record<string, unknown>;
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    return [...keys].every((key) => fieldValueEqual(left[key], right[key]));
+  }
+  return false;
+}
+
+function writeLimitIssues(
+  before: ContactSnapshot | null,
+  after: ContactSnapshot,
+): { path: string[]; message: string }[] {
+  const issues: { path: string[]; message: string }[] = [];
+  for (const key of snapshotFieldKeys) {
+    if (before && fieldValueEqual(before[key], after[key])) continue;
+    const parsed = writeFieldSchemas[key].safeParse(after[key]);
+    if (parsed.success) continue;
+    for (const issue of parsed.error.issues) {
+      issues.push({
+        path: ["after", key, ...issue.path.map(String)],
+        message: issue.message,
+      });
+    }
+  }
+  return issues;
+}
+
+function describeIssueList(issues: readonly { path: string[]; message: string }[]): string {
+  return issues.map((issue) => issue.path.join(".") + " " + issue.message).join("; ");
+}
 
 export const createContactSchema = z.object({
   accountId: z.string().min(1),
@@ -88,15 +172,21 @@ export const createContactSchema = z.object({
   after: contactSnapshotSchema,
 });
 
-export const editContactSchema = z.object({
-  cardId: z.string().min(1),
-  before: contactSnapshotSchema,
-  after: contactSnapshotSchema,
-});
+export const editContactSchema = z
+  .object({
+    cardId: z.string().min(1),
+    before: storedContactSnapshotSchema,
+    after: storedContactSnapshotSchema,
+  })
+  .superRefine((value, ctx) => {
+    for (const issue of writeLimitIssues(value.before, value.after)) {
+      ctx.addIssue({ code: "custom", message: issue.message, path: issue.path });
+    }
+  });
 
 export const deleteContactSchema = z.object({
   cardId: z.string().min(1),
-  before: contactSnapshotSchema,
+  before: storedContactSnapshotSchema,
   after: z.null(),
 });
 
@@ -168,10 +258,10 @@ function normalizeFields(
   for (const field of fields) {
     const value = field.value.trim();
     if (!value) continue;
-    const key = value.toLowerCase();
+    const type = field.type?.trim().toLowerCase() || undefined;
+    const key = `${value.toLowerCase()}\u0000${type ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const type = field.type?.trim().toLowerCase();
     out.push(type ? { value, type } : { value });
   }
   return out;
@@ -193,13 +283,14 @@ function normalizeInput(
   const emails = normalizeFields(input.emails, base?.emails ?? []);
   const phones = normalizeFields(input.phones, base?.phones ?? []);
   const explicitName = input.displayName === undefined ? undefined : cleanText(input.displayName);
-  const nameChanged =
-    input.firstName !== undefined ||
-    input.lastName !== undefined ||
-    input.displayName !== undefined;
+  const explicitCleared = input.displayName !== undefined && explicitName === null;
+  const baseDisplay = cleanText(base?.displayName);
+  const oldCombined = [base?.firstName, base?.lastName].filter(Boolean).join(" ").trim();
   const derivedName = [firstName, lastName].filter(Boolean).join(" ").trim();
-  const fallbackName = base?.displayName ?? (derivedName || emails[0]?.value || null);
-  const displayName = explicitName ?? (nameChanged ? derivedName || fallbackName : fallbackName);
+  const shouldDerive =
+    !baseDisplay || explicitCleared || (input.displayName === undefined && baseDisplay === oldCombined);
+  const autoName = derivedName || emails[0]?.value || (explicitCleared ? null : baseDisplay);
+  const displayName = explicitName ?? (shouldDerive ? autoName : baseDisplay);
   if (!displayName) throw new ContactChangeError("A contact needs a name or an email address.");
   return { displayName, firstName, lastName, organization, emails, phones, notes };
 }
@@ -210,7 +301,7 @@ function snapshotFromRow(row: CardRow): ContactSnapshot {
     [row.firstName, row.lastName].filter(Boolean).join(" ").trim() ||
     row.emails[0]?.value ||
     row.externalId;
-  return contactSnapshotSchema.parse({
+  return storedContactSnapshotSchema.parse({
     displayName,
     firstName: row.firstName,
     lastName: row.lastName,
@@ -269,17 +360,32 @@ function pickUniqueContact(
   return "ambiguous";
 }
 
+export type ContactMasker = {
+  item(item: ContactListItem): ContactListItem;
+  text(text: string): string;
+};
+
 function candidateLabel(item: ContactListItem): string {
   const email = item.emails[0];
   return email ? `${item.displayName} <${email}> (${item.id})` : `${item.displayName} (${item.id})`;
 }
 
-function ambiguousError(query: string, page: { items: ContactListItem[]; total: number }): string {
+function ambiguousError(
+  query: string,
+  page: { items: ContactListItem[]; total: number },
+  mask?: ContactMasker,
+): string {
   const more = page.total > page.items.length ? ` and ${page.total - page.items.length} more` : "";
-  return `Several contacts match "${query}": ${page.items
+  const shownQuery = mask ? mask.text(query) : query;
+  const labels = page.items
     .slice(0, 5)
-    .map(candidateLabel)
-    .join(", ")}${more}. Ask the user which one.`;
+    .map((item) => candidateLabel(mask ? mask.item(item) : item));
+  return `Several contacts match "${shownQuery}": ${labels.join(", ")}${more}. Ask the user which one.`;
+}
+
+function ambiguousCardError(item: ContactListItem, mask?: ContactMasker): string {
+  const shown = mask ? mask.item(item) : item;
+  return `"${shown.displayName}" has several address book entries: ${item.cardIds.join(", ")}. Ask the user which entry to use.`;
 }
 
 export async function findContactsForChat(
@@ -298,20 +404,46 @@ async function resolveContactTarget(
   db: Database,
   userId: string,
   target: { contactId?: string; name?: string },
+  mask?: ContactMasker,
 ): Promise<CardRow> {
-  if (target.contactId?.trim()) {
-    return resolveEditableCard(db, userId, target.contactId);
+  const contactId = target.contactId?.trim();
+  if (contactId) {
+    if (contactId.startsWith("card-") || contactId.startsWith("mail-")) {
+      const summary = await findContactSummary(db, userId, contactId);
+      if (summary) {
+        const shown = mask ? mask.item(summary) : summary;
+        if (summary.cardIds.length === 0) {
+          throw new ContactChangeError(
+            `"${shown.displayName}" is known only from mail history and has no address book entry.`,
+          );
+        }
+        if (summary.cardIds.length > 1) {
+          throw new ContactChangeError(ambiguousCardError(summary, mask));
+        }
+        const row = await loadCardById(db, userId, summary.cardIds[0]!);
+        if (!row) throw new ContactNotFoundError();
+        return row;
+      }
+    }
+    return resolveEditableCard(db, userId, contactId);
   }
   const query = target.name?.trim();
   if (!query) throw new ContactChangeError("Give a contact id or a name.");
-  const page = await listContacts(db, userId, { query, limit: 20 });
-  if (page.total === 0) throw new ContactChangeError(`No contact matches "${query}".`);
-  const chosen = pickUniqueContact(page.items, query);
-  if (chosen === "ambiguous") throw new ContactChangeError(ambiguousError(query, page));
+  const items = await listMatchingContacts(db, userId, query);
+  const shownQuery = mask ? mask.text(query) : query;
+  if (items.length === 0) throw new ContactChangeError(`No contact matches "${shownQuery}".`);
+  const chosen = pickUniqueContact(items, query);
+  if (chosen === "ambiguous") {
+    throw new ContactChangeError(ambiguousError(query, { items, total: items.length }, mask));
+  }
   if (chosen.cardIds.length === 0) {
+    const shown = mask ? mask.item(chosen) : chosen;
     throw new ContactChangeError(
-      `"${chosen.displayName}" is known only from mail history and has no address book entry.`,
+      `"${shown.displayName}" is known only from mail history and has no address book entry.`,
     );
+  }
+  if (chosen.cardIds.length > 1) {
+    throw new ContactChangeError(ambiguousCardError(chosen, mask));
   }
   const row = await loadCardById(db, userId, chosen.cardIds[0]!);
   if (!row) throw new ContactNotFoundError();
@@ -323,16 +455,27 @@ export async function resolveRecipientEmail(
   db: Database,
   userId: string,
   value: string,
+  mask?: ContactMasker,
 ): Promise<{ email: string } | { error: string } | null> {
   const query = value.trim();
   if (!query || query.includes("@")) return null;
-  const page = await listContacts(db, userId, { query, limit: 20 });
-  if (page.total === 0) return null;
-  const chosen = pickUniqueContact(page.items, query);
-  if (chosen === "ambiguous") return { error: ambiguousError(query, page) };
-  const email = chosen.emails[0];
-  if (!email) return { error: `The contact "${chosen.displayName}" has no email address.` };
-  return { email };
+  const items = await listMatchingContacts(db, userId, query);
+  if (items.length === 0) return null;
+  const chosen = pickUniqueContact(items, query);
+  if (chosen === "ambiguous") {
+    return { error: ambiguousError(query, { items, total: items.length }, mask) };
+  }
+  const shown = mask ? mask.item(chosen) : chosen;
+  if (chosen.emails.length === 0) {
+    return { error: `The contact "${shown.displayName}" has no email address.` };
+  }
+  if (chosen.emails.length > 1) {
+    const addresses = mask ? chosen.emails.map((email) => mask.text(email)) : chosen.emails;
+    return {
+      error: `The contact "${shown.displayName}" has several email addresses: ${addresses.join(", ")}. Ask the user which one to use.`,
+    };
+  }
+  return { email: chosen.emails[0]! };
 }
 
 async function resolveCreateAccount(
@@ -395,7 +538,17 @@ export async function prepareCreateContact(
   try {
     const after = contactSnapshotSchema.parse(normalizeInput(input, null));
     const account = await resolveCreateAccount(db, userId, input.accountId);
-    const addressBook = input.addressBook?.trim() || (await defaultAddressBook(db, account.id));
+    const providedBook = input.addressBook?.trim();
+    if (providedBook) {
+      const [book] = await db
+        .select({ href: cardAddressBooks.href })
+        .from(cardAddressBooks)
+        .where(
+          and(eq(cardAddressBooks.accountId, account.id), eq(cardAddressBooks.href, providedBook)),
+        );
+      if (!book) throw new ContactChangeError("Address book not found on this account.");
+    }
+    const addressBook = providedBook || (await defaultAddressBook(db, account.id));
     return {
       payload: {
         accountId: account.id,
@@ -416,15 +569,20 @@ export async function prepareEditContact(
   userId: string,
   target: { contactId?: string; name?: string } | string,
   input: ContactInput,
+  mask?: ContactMasker,
 ): Promise<{ payload: EditContactPayload } | { error: string }> {
   try {
     const row =
       typeof target === "string"
         ? await resolveEditableCard(db, userId, target)
-        : await resolveContactTarget(db, userId, target);
+        : await resolveContactTarget(db, userId, target, mask);
     const before = snapshotFromRow(row);
-    const after = contactSnapshotSchema.parse(normalizeInput(input, before));
-    if (JSON.stringify(before) === JSON.stringify(after)) {
+    const after = storedContactSnapshotSchema.parse(normalizeInput(input, before));
+    const issues = writeLimitIssues(before, after);
+    if (issues.length > 0) {
+      return { error: `Invalid contact: ${describeIssueList(issues)}` };
+    }
+    if (fieldValueEqual(before, after)) {
       throw new ContactChangeError("No changes to save.");
     }
     return { payload: { cardId: row.id, before, after } };
@@ -439,15 +597,17 @@ export async function prepareDeleteContact(
   db: Database,
   userId: string,
   target: { contactId?: string; name?: string } | string,
+  mask?: ContactMasker,
 ): Promise<{ payload: DeleteContactPayload } | { error: string }> {
   try {
     const row =
       typeof target === "string"
         ? await resolveEditableCard(db, userId, target)
-        : await resolveContactTarget(db, userId, target);
+        : await resolveContactTarget(db, userId, target, mask);
     return { payload: { cardId: row.id, before: snapshotFromRow(row), after: null } };
   } catch (error) {
     if (error instanceof ContactChangeError) return { error: error.message };
+    if (error instanceof z.ZodError) return { error: `Invalid contact: ${describeIssues(error)}` };
     throw error;
   }
 }
@@ -542,32 +702,56 @@ export async function executeCreateContact(
   return result;
 }
 
+const conflictMessage = "Contact changed since this proposal was created. Create a new proposal.";
+
+function assertUnchanged(row: CardRow, before: ContactSnapshot): void {
+  if (!fieldValueEqual(snapshotFromRow(row), before)) throw new ContactChangeError(conflictMessage);
+}
+
+async function providerConflict<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof CardDavError && error.status === 412) {
+      throw new ContactChangeError(
+        "Contact changed on the server since it was synced. Create a new proposal.",
+      );
+    }
+    throw error;
+  }
+}
+
 export async function executeEditContact(
   options: ContactExecutorOptions,
   payload: EditContactPayload,
   userId: string,
 ): Promise<ContactActionResult> {
   const { db, encryptionKey: key, open } = options;
-  const row = await loadCardById(db, userId, payload.cardId);
-  if (!row) throw new ContactNotFoundError();
-  const { result } = await withAccountSyncLock(row.accountId, () =>
-    withCardAccount(
+  const initial = await loadCardById(db, userId, payload.cardId);
+  if (!initial) throw new ContactNotFoundError();
+  const { result } = await withAccountSyncLock(initial.accountId, async () => {
+    const row = await loadCardById(db, userId, payload.cardId);
+    if (!row) throw new ContactNotFoundError();
+    assertUnchanged(row, payload.before);
+    return withCardAccount(
       db,
       key,
       row.accountId,
       userId,
       async (connector, account) => {
-        const updated = await connector.updateContact(
-          row.externalId,
-          snapshotToUpdateDraft(payload.after),
-          row.etag ?? undefined,
+        const updated = await providerConflict(() =>
+          connector.updateContact(
+            row.externalId,
+            snapshotToUpdateDraft(payload.after),
+            row.etag ?? undefined,
+          ),
         );
         const saved = await upsertMirrorContact(db, account, row.addressBook, updated);
         return resultFromCard(saved?.id ?? row.id, updated);
       },
       open,
-    ),
-  );
+    );
+  });
   return result;
 }
 
@@ -577,16 +761,19 @@ export async function executeDeleteContact(
   userId: string,
 ): Promise<ContactActionResult> {
   const { db, encryptionKey: key, open } = options;
-  const row = await loadCardById(db, userId, payload.cardId);
-  if (!row) throw new ContactNotFoundError();
-  const { result } = await withAccountSyncLock(row.accountId, () =>
-    withCardAccount(
+  const initial = await loadCardById(db, userId, payload.cardId);
+  if (!initial) throw new ContactNotFoundError();
+  const { result } = await withAccountSyncLock(initial.accountId, async () => {
+    const row = await loadCardById(db, userId, payload.cardId);
+    if (!row) throw new ContactNotFoundError();
+    assertUnchanged(row, payload.before);
+    return withCardAccount(
       db,
       key,
       row.accountId,
       userId,
       async (connector, account) => {
-        await connector.deleteContact(row.externalId, row.etag ?? undefined);
+        await providerConflict(() => connector.deleteContact(row.externalId, row.etag ?? undefined));
         await removeMirrorContact(db, account, row.externalId);
         return {
           ...resultFromCard(row.id, snapshotFromRow(row)),
@@ -594,7 +781,7 @@ export async function executeDeleteContact(
         };
       },
       open,
-    ),
-  );
+    );
+  });
   return result;
 }

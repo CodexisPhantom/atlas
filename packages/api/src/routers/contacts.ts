@@ -1,6 +1,8 @@
 import type { Database } from "@atlas/db";
 import { cardProviders } from "@atlas/db/schema/contacts";
+import { atlasAudit } from "@atlas/auth/audit";
 import { ORPCError } from "@orpc/server";
+import { audit } from "evlog";
 import { z } from "zod";
 
 import {
@@ -40,7 +42,10 @@ const password = z
   .max(500)
   .refine((value) => value.trim().length > 0, { message: "Password cannot be blank" });
 
-async function guard<T>(run: () => Promise<T>): Promise<T> {
+async function guard<T>(
+  run: () => Promise<T>,
+  denied?: { id: string; userId: string },
+): Promise<T> {
   try {
     return await run();
   } catch (error) {
@@ -51,6 +56,16 @@ async function guard<T>(run: () => Promise<T>): Promise<T> {
       throw new ORPCError("CONFLICT", { message: error.message });
     }
     if (error instanceof ContactNotFoundError) {
+      if (denied) {
+        audit(
+          atlasAudit.AUTH_DENIED({
+            actor: { type: "user", id: denied.userId },
+            target: { id: denied.id, kind: "contact" },
+            outcome: "denied",
+            reason: "Contact not found or not owned",
+          }),
+        );
+      }
       throw new ORPCError("NOT_FOUND", { message: error.message });
     }
     if (error instanceof ContactChangeError) {
@@ -109,7 +124,10 @@ export const contactsRouter = {
   get: protectedProcedure
     .input(id)
     .handler(({ context, input }) =>
-      guard(() => getContact(context.db, context.session.user.id, input.id)),
+      guard(() => getContact(context.db, context.session.user.id, input.id), {
+        id: input.id,
+        userId: context.session.user.id,
+      }),
     ),
 
   /** Creates a pending proposal; the contact is written to the provider on approval. */
@@ -142,41 +160,47 @@ export const contactsRouter = {
   edit: protectedProcedure
     .input(z.object({ id: z.string().trim().min(1), contact: contactInputSchema }))
     .handler(({ context, input }) =>
-      guard(async () => {
-        const prepared = await prepareEditContact(
-          context.db,
-          context.session.user.id,
-          input.id,
-          input.contact,
-        );
-        if ("error" in prepared) throw new ContactChangeError(prepared.error);
-        return proposeContactChange(
-          context,
-          "edit_contact",
-          `Edit contact "${prepared.payload.before.displayName}"`,
-          prepared.payload,
-        );
-      }),
+      guard(
+        async () => {
+          const prepared = await prepareEditContact(
+            context.db,
+            context.session.user.id,
+            input.id,
+            input.contact,
+          );
+          if ("error" in prepared) throw new ContactChangeError(prepared.error);
+          return proposeContactChange(
+            context,
+            "edit_contact",
+            `Edit contact "${prepared.payload.before.displayName}"`,
+            prepared.payload,
+          );
+        },
+        { id: input.id, userId: context.session.user.id },
+      ),
     ),
 
   /** Creates a pending proposal to delete one address book card. */
   delete: protectedProcedure
     .input(z.object({ id: z.string().trim().min(1) }))
     .handler(({ context, input }) =>
-      guard(async () => {
-        const prepared = await prepareDeleteContact(
-          context.db,
-          context.session.user.id,
-          input.id,
-        );
-        if ("error" in prepared) throw new ContactChangeError(prepared.error);
-        return proposeContactChange(
-          context,
-          "delete_contact",
-          `Delete contact "${prepared.payload.before.displayName}"`,
-          prepared.payload,
-        );
-      }),
+      guard(
+        async () => {
+          const prepared = await prepareDeleteContact(
+            context.db,
+            context.session.user.id,
+            input.id,
+          );
+          if ("error" in prepared) throw new ContactChangeError(prepared.error);
+          return proposeContactChange(
+            context,
+            "delete_contact",
+            `Delete contact "${prepared.payload.before.displayName}"`,
+            prepared.payload,
+          );
+        },
+        { id: input.id, userId: context.session.user.id },
+      ),
     ),
 
   /** Stores the account with its encrypted app password, then checks the login. */

@@ -27,6 +27,12 @@ const registry = new CapabilityRegistry([
         preview: () => "Email",
         execute: async () => null,
       },
+      {
+        actionType: "edit_contact",
+        schema: z.object({}).loose(),
+        preview: () => "Edit contact",
+        execute: async () => null,
+      },
     ],
   },
 ]);
@@ -260,6 +266,46 @@ describe("audit trail", () => {
     const edited = captured.assertAudit({ action: "atlas.PROPOSAL_EDITED" });
     expect(JSON.stringify(edited.changes)).not.toContain("secret");
     expect(JSON.stringify(edited.changes)).toContain("[REDACTED]");
+  });
+
+  test("contact summaries and before/after snapshots are redacted on edit", async () => {
+    const before = {
+      displayName: "Ada Lovelace",
+      firstName: "Ada",
+      lastName: "Lovelace",
+      organization: "Analytical Engines",
+      emails: [{ value: "ada@example.ch", type: "work" }],
+      phones: [{ value: "+41 79 555 01 01", type: "cell" }],
+      notes: "First programmer",
+    };
+    const p = await proposal({
+      actionType: "edit_contact",
+      summary: 'Edit contact "Ada Lovelace"',
+      payload: { cardId: "card-1", before, after: { ...before, organization: "Countess" } },
+    });
+    await decide(db, p.id, userId, {
+      event: "edit",
+      summary: 'Edit contact "Grace Hopper"',
+      payload: {
+        cardId: "card-1",
+        before,
+        after: { ...before, organization: "Rear Admiral" },
+      },
+    });
+    const edited = captured.assertAudit({ action: "atlas.PROPOSAL_EDITED" });
+    const serialized = JSON.stringify(edited.changes);
+    for (const secret of [
+      "Ada Lovelace",
+      "Grace Hopper",
+      "Analytical Engines",
+      "ada@example.ch",
+      "+41 79 555 01 01",
+      "First programmer",
+      "Rear Admiral",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).toContain("[REDACTED]");
   });
 
   test("an execution result is not audited unless the executor declares it", async () => {

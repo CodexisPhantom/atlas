@@ -1,12 +1,21 @@
+import { atlasAudit } from "@atlas/auth/audit";
+import { parseName, pseudonymize, restore, Vault, type EntityType } from "@atlas/privacy";
+import { audit } from "evlog";
 import { z } from "zod";
 
 import { createProposal, type Proposal } from "../approvals/service";
 import type { CapabilityRegistry } from "../capabilities/registry";
 import type { Capability, ProposalType, Tool } from "../capabilities/types";
-import { ContactNotFoundError, getContact, type ContactDetail, type ContactListItem } from "./directory";
+import { HEADERS_ONLY, type MailPrivacyConfig } from "../mail/privacy-config";
+import { maskOptions } from "../mail/triage";
+import {
+  ContactNotFoundError,
+  getContact,
+  type ContactDetail,
+  type ContactListItem,
+} from "./directory";
 import {
   contactInputSchema,
-  contactSnapshotSchema,
   createContactSchema,
   deleteContactSchema,
   editContactSchema,
@@ -18,12 +27,105 @@ import {
   prepareCreateContact,
   prepareDeleteContact,
   prepareEditContact,
+  storedContactSnapshotSchema,
   type ContactExecutorOptions,
   type ContactInput,
+  type ContactMasker,
   type ContactSnapshot,
 } from "./manage";
 
-export type ContactsCapabilityOptions = ContactExecutorOptions;
+export type ContactsCapabilityOptions = ContactExecutorOptions & {
+  mailPrivacy?: MailPrivacyConfig;
+  vault?: Vault;
+};
+
+type ContactMaskContext = { privacy: MailPrivacyConfig; vault: Vault };
+
+const masked = (ctx: ContactMaskContext) => ctx.privacy.content === "pseudonymized";
+const maskOptionsFor = (ctx: ContactMaskContext) => ({
+  ...maskOptions(ctx.privacy),
+  clean: false,
+  entities: { ...ctx.privacy.entities, EMAIL: true },
+});
+
+function maskValue(value: string, ctx: ContactMaskContext, type: EntityType): string {
+  if (!masked(ctx) || !value) return value;
+  return ctx.vault.placeholderFor(type, value);
+}
+
+function maskPerson(value: string, ctx: ContactMaskContext): string {
+  if (!masked(ctx) || !value) return value;
+  const person = parseName(value);
+  return person ? ctx.vault.registerPerson(person) : ctx.vault.placeholderFor("PERSON", value);
+}
+
+function maskFieldList(
+  fields: readonly { value: string; type?: string }[],
+  ctx: ContactMaskContext,
+  type: EntityType,
+): { value: string; type?: string }[] {
+  return fields.map((field) => {
+    const value = maskValue(field.value, ctx, type);
+    return field.type ? { value, type: field.type } : { value };
+  });
+}
+
+function maskSnapshot(snapshot: ContactSnapshot, ctx: ContactMaskContext): ContactSnapshot {
+  return {
+    displayName: maskPerson(snapshot.displayName, ctx),
+    firstName: snapshot.firstName === null ? null : maskPerson(snapshot.firstName, ctx),
+    lastName: snapshot.lastName === null ? null : maskPerson(snapshot.lastName, ctx),
+    organization:
+      snapshot.organization === null
+        ? null
+        : maskValue(snapshot.organization, ctx, "PERSON"),
+    emails: maskFieldList(snapshot.emails, ctx, "EMAIL"),
+    phones: maskFieldList(snapshot.phones, ctx, "PHONE"),
+    notes: snapshot.notes === null ? null : maskValue(snapshot.notes, ctx, "SECRET"),
+  };
+}
+
+function maskListItem(item: ContactListItem, ctx: ContactMaskContext): ContactListItem {
+  if (!masked(ctx)) return item;
+  return {
+    ...item,
+    displayName: maskPerson(item.displayName, ctx),
+    organization:
+      item.organization === null ? null : maskValue(item.organization, ctx, "PERSON"),
+    emails: item.emails.map((email) => maskValue(email, ctx, "EMAIL")),
+    phones: maskFieldList(item.phones, ctx, "PHONE"),
+  };
+}
+
+function maskQuery(text: string, ctx: ContactMaskContext): string {
+  if (!masked(ctx) || !text) return text;
+  if (text.includes("@")) return maskValue(text, ctx, "EMAIL");
+  if (/^[+\d][\d\s().-]{5,}$/.test(text)) return maskValue(text, ctx, "PHONE");
+  return maskPerson(text, ctx);
+}
+
+function contactMasker(ctx: ContactMaskContext): ContactMasker {
+  return {
+    item: (item) => maskListItem(item, ctx),
+    text: (text) => maskQuery(text, ctx),
+  };
+}
+
+async function maskSummary(text: string, ctx: ContactMaskContext): Promise<string> {
+  if (!masked(ctx) || !text) return text;
+  return (await pseudonymize({ body: text }, ctx.vault, maskOptionsFor(ctx))).text;
+}
+
+function denyContactLookup(id: string): void {
+  audit(
+    atlasAudit.AUTH_DENIED({
+      actor: { type: "agent", id: "chat" },
+      target: { id, kind: "contact" },
+      outcome: "denied",
+      reason: "Contact not found or not owned",
+    }),
+  );
+}
 
 function describeIssues(error: z.ZodError): string {
   return error.issues
@@ -47,17 +149,16 @@ function proposalView(proposal: Proposal) {
 
 function auditContactResult(result: unknown) {
   if (!result || typeof result !== "object") return undefined;
-  const contact = result as { id?: unknown; displayName?: unknown; deleted?: unknown };
+  const contact = result as { id?: unknown; deleted?: unknown };
   if (typeof contact.id !== "string") return undefined;
   return {
     id: contact.id,
-    displayName: typeof contact.displayName === "string" ? contact.displayName : null,
     ...(contact.deleted === true ? { deleted: true } : {}),
   };
 }
 
 function readSnapshot(value: unknown): ContactSnapshot | null {
-  const parsed = contactSnapshotSchema.safeParse(value);
+  const parsed = storedContactSnapshotSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
 
@@ -117,34 +218,110 @@ function previewDeleteContact(payload: Record<string, unknown>): string {
   return [`Delete contact "${before.displayName}"`, ...snapshotLines(before)].join("\n");
 }
 
-function contactView(item: ContactListItem) {
+function contactView(item: ContactListItem, ctx: ContactMaskContext) {
+  const maskedItem = maskListItem(item, ctx);
   return {
-    id: item.id,
-    displayName: item.displayName,
-    organization: item.organization,
-    emails: item.emails,
-    phones: item.phones,
-    fromAddressBook: item.fromAddressBook,
-    cardIds: item.cardIds,
+    id: maskedItem.id,
+    displayName: maskedItem.displayName,
+    organization: maskedItem.organization,
+    emails: maskedItem.emails,
+    phones: maskedItem.phones,
+    fromAddressBook: maskedItem.fromAddressBook,
+    cardIds: maskedItem.cardIds,
   };
 }
 
-function detailView(detail: ContactDetail) {
+function detailView(detail: ContactDetail, ctx: ContactMaskContext) {
   return {
-    ...contactView(detail),
-    firstName: detail.firstName,
-    lastName: detail.lastName,
-    notes: detail.notes,
+    ...contactView(detail, ctx),
+    firstName: detail.firstName === null ? null : maskPerson(detail.firstName, ctx),
+    lastName: detail.lastName === null ? null : maskPerson(detail.lastName, ctx),
+    notes: detail.notes === null ? null : maskValue(detail.notes, ctx, "SECRET"),
   };
 }
 
-function createContactType({ db, ...rest }: ContactsCapabilityOptions): ProposalType {
+function maskResult(value: unknown, ctx: ContactMaskContext) {
+  if (!masked(ctx)) return value;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof source.id === "string") out.id = source.id;
+  if (source.deleted === true) out.deleted = true;
+  if (typeof source.displayName === "string") {
+    out.displayName = maskPerson(source.displayName, ctx);
+  }
+  for (const key of ["firstName", "lastName"] as const) {
+    if (typeof source[key] === "string") out[key] = maskPerson(source[key], ctx);
+    else if (source[key] === null) out[key] = null;
+  }
+  if (typeof source.organization === "string") {
+    out.organization = maskValue(source.organization, ctx, "PERSON");
+  } else if (source.organization === null) out.organization = null;
+  if (Array.isArray(source.emails)) {
+    out.emails = maskFieldList(
+      source.emails.filter(
+        (field): field is { value: string; type?: string } =>
+          Boolean(field) && typeof field === "object" && typeof (field as { value?: unknown }).value === "string",
+      ),
+      ctx,
+      "EMAIL",
+    );
+  }
+  if (Array.isArray(source.phones)) {
+    out.phones = maskFieldList(
+      source.phones.filter(
+        (field): field is { value: string; type?: string } =>
+          Boolean(field) && typeof field === "object" && typeof (field as { value?: unknown }).value === "string",
+      ),
+      ctx,
+      "PHONE",
+    );
+  }
+  if (typeof source.notes === "string") out.notes = maskValue(source.notes, ctx, "SECRET");
+  else if (source.notes === null) out.notes = null;
+  return out;
+}
+
+function maskPayload(payload: Record<string, unknown>, ctx: ContactMaskContext) {
+  const out: Record<string, unknown> = {};
+  for (const key of ["accountId", "addressBook", "cardId"] as const) {
+    if (typeof payload[key] === "string") out[key] = payload[key];
+  }
+  for (const key of ["before", "after"] as const) {
+    const snapshot = readSnapshot(payload[key]);
+    if (snapshot) out[key] = maskSnapshot(snapshot, ctx);
+    else if (payload[key] === null) out[key] = null;
+  }
+  return out;
+}
+
+function proposalModelView(proposal: Proposal, ctx: ContactMaskContext) {
+  if (!masked(ctx)) return proposalView(proposal);
+  const payload = maskPayload(proposal.payload, ctx);
+  return maskSummary(proposal.summary, ctx).then((summary) => ({
+    id: proposal.id,
+    actionType: proposal.actionType,
+    summary,
+    payload,
+    status: proposal.status,
+    actor: proposal.actor,
+    result: maskResult(proposal.result, ctx),
+    error: proposal.error ? "Action failed. Open the approval queue for details." : null,
+    createdAt: proposal.createdAt,
+  }));
+}
+
+function createContactType(
+  { db, ...rest }: ContactsCapabilityOptions,
+  ctx: ContactMaskContext,
+): ProposalType {
   const options = { db, encryptionKey: rest.encryptionKey, open: rest.open };
   return {
     actionType: "create_contact",
     schema: createContactSchema,
     preview: previewCreateContact,
     auditResult: auditContactResult,
+    modelView: (proposal) => proposalModelView(proposal, ctx),
     async prepare(payload, context) {
       const parsed = parseContactInput(payload.after ?? payload);
       if ("error" in parsed) return parsed;
@@ -166,13 +343,17 @@ function createContactType({ db, ...rest }: ContactsCapabilityOptions): Proposal
   };
 }
 
-function editContactType({ db, ...rest }: ContactsCapabilityOptions): ProposalType {
+function editContactType(
+  { db, ...rest }: ContactsCapabilityOptions,
+  ctx: ContactMaskContext,
+): ProposalType {
   const options = { db, encryptionKey: rest.encryptionKey, open: rest.open };
   return {
     actionType: "edit_contact",
     schema: editContactSchema,
     preview: previewEditContact,
     auditResult: auditContactResult,
+    modelView: (proposal) => proposalModelView(proposal, ctx),
     async prepare(payload, context) {
       const cardId = asString(payload.cardId).trim() || asString(payload.contactId).trim();
       if (!cardId) return { error: "cardId is required." };
@@ -195,13 +376,17 @@ function editContactType({ db, ...rest }: ContactsCapabilityOptions): ProposalTy
   };
 }
 
-function deleteContactType({ db, ...rest }: ContactsCapabilityOptions): ProposalType {
+function deleteContactType(
+  { db, ...rest }: ContactsCapabilityOptions,
+  ctx: ContactMaskContext,
+): ProposalType {
   const options = { db, encryptionKey: rest.encryptionKey, open: rest.open };
   return {
     actionType: "delete_contact",
     schema: deleteContactSchema,
     preview: previewDeleteContact,
     auditResult: auditContactResult,
+    modelView: (proposal) => proposalModelView(proposal, ctx),
     async prepare(payload, context) {
       const cardId = asString(payload.cardId).trim() || asString(payload.contactId).trim();
       if (!cardId) return { error: "cardId is required." };
@@ -251,9 +436,11 @@ function contactToolInput(data: ContactInput & Record<string, unknown>): Contact
 function createContactTools(
   options: ContactsCapabilityOptions,
   context: { userId: string; sessionId: string; registry: CapabilityRegistry },
+  ctx: ContactMaskContext,
 ): Tool[] {
   const { db } = options;
   const { userId, sessionId, registry } = context;
+  const masker = contactMasker(ctx);
   const propose = async (
     callId: string,
     actionType: string,
@@ -272,7 +459,7 @@ function createContactTools(
       },
       registry,
     );
-    return proposalView(proposal);
+    return proposalModelView(proposal, ctx);
   };
 
   return [
@@ -307,15 +494,18 @@ function createContactTools(
         if (parsed.data.contactId) {
           try {
             const detail = await getContact(db, userId, parsed.data.contactId);
-            return { contacts: [detailView(detail)], total: 1 };
+            return { contacts: [detailView(detail, ctx)], total: 1 };
           } catch (error) {
-            if (error instanceof ContactNotFoundError) return { error: "Contact not found." };
+            if (error instanceof ContactNotFoundError) {
+              denyContactLookup(parsed.data.contactId);
+              return { error: "Contact not found." };
+            }
             throw error;
           }
         }
         const query = parsed.data.query?.trim();
         const page = await findContactsForChat(db, userId, { query, limit: parsed.data.limit });
-        const contacts = page.items.map(contactView);
+        const contacts = page.items.map((item) => contactView(item, ctx));
         if (page.total === 1 && contacts[0]) {
           return { contacts, total: 1, contact: contacts[0] };
         }
@@ -323,7 +513,7 @@ function createContactTools(
           return {
             contacts: [],
             total: 0,
-            ...(query ? { error: `No contact matches "${query}".` } : {}),
+            ...(query ? { error: `No contact matches "${masker.text(query)}".` } : {}),
           };
         }
         return {
@@ -435,9 +625,13 @@ function createContactTools(
             userId,
             { contactId, name: targetName },
             contactToolInput(input),
+            masker,
           );
         } catch (error) {
-          if (error instanceof ContactNotFoundError) return { error: "Contact not found." };
+          if (error instanceof ContactNotFoundError) {
+            denyContactLookup(contactId ?? targetName ?? "contact");
+            return { error: "Contact not found." };
+          }
           throw error;
         }
         if ("error" in prepared) return prepared;
@@ -473,12 +667,20 @@ function createContactTools(
         }
         let prepared: Awaited<ReturnType<typeof prepareDeleteContact>>;
         try {
-          prepared = await prepareDeleteContact(db, userId, {
-            contactId: parsed.data.contactId,
-            name: parsed.data.name,
-          });
+          prepared = await prepareDeleteContact(
+            db,
+            userId,
+            {
+              contactId: parsed.data.contactId,
+              name: parsed.data.name,
+            },
+            masker,
+          );
         } catch (error) {
-          if (error instanceof ContactNotFoundError) return { error: "Contact not found." };
+          if (error instanceof ContactNotFoundError) {
+            denyContactLookup(parsed.data.contactId ?? parsed.data.name ?? "contact");
+            return { error: "Contact not found." };
+          }
           throw error;
         }
         if ("error" in prepared) return prepared;
@@ -494,14 +696,21 @@ function createContactTools(
 }
 
 export function createContactsCapability(options: ContactsCapabilityOptions): Capability {
+  const vault = options.vault ?? new Vault();
+  const privacy = options.mailPrivacy ?? HEADERS_ONLY;
+  const ctx: ContactMaskContext = { privacy, vault };
+  const restoreAnswer = (text: string) => restore(text, vault).text;
   return {
     name: "contacts",
     proposalTypes: [
-      createContactType(options),
-      editContactType(options),
-      deleteContactType(options),
+      createContactType(options, ctx),
+      editContactType(options, ctx),
+      deleteContactType(options, ctx),
     ],
     tools: ({ userId, sessionId, registry }) =>
-      createContactTools(options, { userId, sessionId, registry }),
+      createContactTools(options, { userId, sessionId, registry }, ctx).map((tool) => ({
+        ...tool,
+        restoreText: restoreAnswer,
+      })),
   };
 }

@@ -1,6 +1,7 @@
 import type { Database } from "@atlas/db";
 import { contacts } from "@atlas/db/schema/contacts";
 import { proposals } from "@atlas/db/schema/proposals";
+import { Vault } from "@atlas/privacy";
 import { afterEach, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { mockAudit } from "evlog";
@@ -10,10 +11,11 @@ import { decide, executeProposal } from "../approvals/service";
 import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
 import { createChatTools, type Tool } from "../chat/tools";
 import { createMailAccount } from "../mail/accounts";
+import { HEADERS_ONLY, type MailPrivacyConfig } from "../mail/privacy-config";
 import { createTestDb } from "../test-db";
 import { createCardAccount } from "./accounts";
 import { openCardConnector, type CardConnectionConfig } from "./connector";
-import { listContacts } from "./directory";
+import { getContact, listContacts } from "./directory";
 import { cloneCardFixture, startFakeCardDav, type FakeCardDav, type FakeServer } from "./fixtures";
 import { syncCardAccount } from "./sync";
 
@@ -27,7 +29,12 @@ afterEach(() => {
   servers = [];
 });
 
-async function setup(userId = "u1") {
+const PSEUDO: MailPrivacyConfig = { ...HEADERS_ONLY, content: "pseudonymized" };
+
+async function setup(
+  userId = "u1",
+  options: { mailPrivacy?: MailPrivacyConfig; vault?: Vault } = {},
+) {
   const db = await createTestDb(userId);
   const fixture = cloneCardFixture("infomaniak");
   const server: FakeCardDav = startFakeCardDav(fixture, { user: username, pass: password });
@@ -47,6 +54,8 @@ async function setup(userId = "u1") {
     db,
     encryptionKey: key,
     cardOpen: open,
+    mailPrivacy: options.mailPrivacy,
+    vault: options.vault,
   });
   const sync = () => syncCardAccount(db, key, account.id, userId, open);
   return { db, server, fixture, config, account, open, registry, sync };
@@ -122,9 +131,8 @@ describe("contact management from chat", () => {
       outcome: "success",
       target: { type: "proposal", id: proposal.id },
     });
-    expect(executed.changes?.after).toMatchObject({
-      result: { id: result.id, displayName: "Marie Dupont" },
-    });
+    expect(executed.changes?.after).toMatchObject({ result: { id: result.id } });
+    expect(JSON.stringify(executed)).not.toContain("Marie Dupont");
 
     expect(server.requests.filter((request) => request.method === "PUT")).toHaveLength(1);
     const mirrored = await db
@@ -412,5 +420,476 @@ describe("contact management from chat", () => {
     expect(ambiguous).toEqual({
       error: expect.stringContaining("Several contacts match"),
     });
+  });
+
+  test("pseudonymized mode masks contact tools, proposals and errors and restores real values", async () => {
+    const vault = new Vault();
+    const { db, registry, sync } = await setup("u1", { mailPrivacy: PSEUDO, vault });
+    await sync();
+    const tools = toolMap(db, registry);
+    const secrets = [
+      "Ada Lovelace",
+      "ada@example.ch",
+      "+41 79 555 01 01",
+      "Analytical Engines",
+      "First programmer",
+    ];
+    const assertMasked = (value: unknown, restored: string[]) => {
+      const text = JSON.stringify(value);
+      for (const secret of secrets) expect(text).not.toContain(secret);
+      expect(text).toMatch(/<PERSON_\d+>/);
+      expect(text).toMatch(/<EMAIL_\d+>/);
+      const back = tools.find_contact!.restoreText!(text);
+      for (const expected of restored) expect(back).toContain(expected);
+    };
+
+    const found = await run(tools, "find_contact", { query: "ada@example.ch" });
+    assertMasked(found, ["Ada Lovelace", "ada@example.ch"]);
+    const detail = await run(tools, "find_contact", { contactId: found.contacts[0].id });
+    assertMasked(detail, ["Analytical Engines", "First programmer"]);
+
+    const proposal = await run(tools, "propose_edit_contact", {
+      name: "Ada Lovelace",
+      organization: "Countess of Lovelace",
+    });
+    const proposalText = JSON.stringify(proposal);
+    for (const secret of secrets) expect(proposalText).not.toContain(secret);
+    expect(proposalText).toMatch(/<PERSON_\d+>/);
+    expect(proposalText).toMatch(/<EMAIL_\d+>/);
+    const restored = tools.find_contact!.restoreText!(proposalText);
+    for (const expected of ["Ada Lovelace", "ada@example.ch", "Analytical Engines"]) {
+      expect(restored).toContain(expected);
+    }
+
+    const [stored] = await db.select().from(proposals).where(eq(proposals.id, proposal.id));
+    expect(stored?.payload).toMatchObject({
+      before: {
+        displayName: "Ada Lovelace",
+        organization: "Analytical Engines",
+        emails: [{ value: "ada@example.ch", type: "work" }],
+        notes: "First programmer",
+      },
+      after: { organization: "Countess of Lovelace" },
+    });
+
+    await db
+      .update(proposals)
+      .set({
+        error: "Failed with Ada Lovelace and ada@example.ch",
+        result: { id: "x", displayName: "Ada Lovelace", emails: [{ value: "ada@example.ch" }] },
+      })
+      .where(eq(proposals.id, proposal.id));
+    const fetched = await run(tools, "get_proposal", { id: proposal.id });
+    const fetchedText = JSON.stringify(fetched);
+    for (const secret of secrets) expect(fetchedText).not.toContain(secret);
+    expect(fetchedText).toMatch(/<PERSON_\d+>/);
+    expect(fetchedText).toMatch(/<EMAIL_\d+>/);
+    expect(fetchedText).toContain("Action failed");
+
+    const listed = await run(tools, "list_proposals", {});
+    const listedText = JSON.stringify(listed);
+    for (const secret of secrets) expect(listedText).not.toContain(secret);
+
+    const created = await run(tools, "propose_create_contact", {
+      displayName: "Marie Dupont",
+      emails: ["marie@example.com"],
+    });
+    const createdText = JSON.stringify(created);
+    expect(createdText).not.toContain("Marie Dupont");
+    expect(createdText).not.toContain("marie@example.com");
+    expect(tools.propose_create_contact!.restoreText!(createdText)).toContain("Marie Dupont");
+
+    await db.insert(contacts).values([
+      {
+        provider: "infomaniak",
+        accountId: (await db.select().from(contacts).limit(1))[0]!.accountId,
+        addressBook: "/books/1/",
+        externalId: "/books/1/jo-one.vcf",
+        displayName: "Jo March",
+        emails: [{ value: "jo.one@example.ch" }],
+        phones: [],
+        vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+      },
+      {
+        provider: "infomaniak",
+        accountId: (await db.select().from(contacts).limit(1))[0]!.accountId,
+        addressBook: "/books/1/",
+        externalId: "/books/1/jo-two.vcf",
+        displayName: "Jo March",
+        emails: [{ value: "jo.two@example.ch" }],
+        phones: [],
+        vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+      },
+    ]);
+    const ambiguous = await run(tools, "propose_edit_contact", {
+      name: "Jo March",
+      organization: "Ambiguous Ltd",
+    });
+    const ambiguousText = JSON.stringify(ambiguous);
+    expect(ambiguousText).not.toContain("Jo March");
+    expect(ambiguousText).not.toContain("jo.one@example.ch");
+    expect(ambiguousText).toContain("Several contacts match");
+    expect(tools.propose_edit_contact!.restoreText!(ambiguousText)).toContain("Jo March");
+  });
+
+  test("create recovers from a 412 when the proposal contact already exists on the provider", async () => {
+    const { db, server, account, registry } = await setup();
+    const tools = toolMap(db, registry);
+    const proposal = await run(tools, "propose_create_contact", {
+      displayName: "Marie Dupont",
+      emails: ["marie@example.com"],
+    });
+    server.addContact(
+      "/addressbooks/AB12345/contacts/",
+      `/addressbooks/AB12345/contacts/${proposal.id}.vcf`,
+      [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        `UID:${proposal.id}`,
+        "FN:Marie Dupont",
+        "EMAIL:marie@example.com",
+        "END:VCARD",
+        "",
+      ].join("\r\n"),
+    );
+    const done = await approveAndExecute(db, registry, proposal.id);
+    expect(done).toMatchObject({
+      status: "executed",
+      result: { displayName: "Marie Dupont", emails: [{ value: "marie@example.com" }] },
+    });
+    expect(server.requests.filter((request) => request.method === "PUT")).toHaveLength(1);
+    expect(
+      await db
+        .select()
+        .from(contacts)
+        .where(and(eq(contacts.accountId, account.id), eq(contacts.displayName, "Marie Dupont"))),
+    ).toHaveLength(1);
+  });
+
+  test("ETag conflicts on edit and delete fail with a conflict message", async () => {
+    for (const action of ["edit", "delete"] as const) {
+      const { db, server, registry, sync } = await setup();
+      await sync();
+      const page = await listContacts(db, "u1", { query: "ada@example.ch", limit: 10 });
+      const ada = page.items.find((item) => item.fromAddressBook)!;
+      const tools = toolMap(db, registry);
+      const proposal =
+        action === "edit"
+          ? await run(tools, "propose_edit_contact", {
+              contactId: ada.id,
+              organization: "Countess of Lovelace",
+            })
+          : await run(tools, "propose_delete_contact", { contactId: ada.id });
+      server.updateContact(
+        "/addressbooks/AB12345/contacts/",
+        "/addressbooks/AB12345/contacts/ada-lovelace.vcf",
+        [
+          "BEGIN:VCARD",
+          "VERSION:3.0",
+          "UID:ada-lovelace",
+          "FN:Ada Lovelace",
+          "N:Lovelace;Ada;;;",
+          "EMAIL:ada@example.ch",
+          "END:VCARD",
+          "",
+        ].join("\r\n"),
+      );
+      const done = await approveAndExecute(db, registry, proposal.id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toContain("changed on the server");
+    }
+  });
+
+  test("edit and delete fail when the contact changed after the proposal", async () => {
+    for (const action of ["edit", "delete"] as const) {
+      const { db, registry, sync } = await setup();
+      await sync();
+      const page = await listContacts(db, "u1", { query: "ada@example.ch", limit: 10 });
+      const ada = page.items.find((item) => item.fromAddressBook)!;
+      const cardId = ada.cardIds[0]!;
+      const tools = toolMap(db, registry);
+      const proposal =
+        action === "edit"
+          ? await run(tools, "propose_edit_contact", {
+              contactId: ada.id,
+              organization: "Countess of Lovelace",
+            })
+          : await run(tools, "propose_delete_contact", { contactId: ada.id });
+      await db.update(contacts).set({ notes: "Changed elsewhere" }).where(eq(contacts.id, cardId));
+      const done = await approveAndExecute(db, registry, proposal.id);
+      expect(done.status).toBe("failed");
+      expect(done.error).toContain("changed since this proposal");
+    }
+  });
+
+  test("preserves a custom display name when first or last name changes", async () => {
+    const { db, account, registry } = await setup();
+    const [custom, combined] = await db
+      .insert(contacts)
+      .values([
+        {
+          provider: "infomaniak",
+          accountId: account.id,
+          addressBook: "/books/1/",
+          externalId: "/books/1/custom.vcf",
+          displayName: "The Countess",
+          firstName: "Ada",
+          lastName: "Lovelace",
+          emails: [{ value: "custom@example.ch" }],
+          phones: [],
+          vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+        },
+        {
+          provider: "infomaniak",
+          accountId: account.id,
+          addressBook: "/books/1/",
+          externalId: "/books/1/combined.vcf",
+          displayName: "Ada Lovelace",
+          firstName: "Ada",
+          lastName: "Lovelace",
+          emails: [{ value: "combined@example.ch" }],
+          phones: [],
+          vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+        },
+      ])
+      .returning();
+    const tools = toolMap(db, registry);
+
+    const preserved = await run(tools, "propose_edit_contact", {
+      contactId: custom!.id,
+      firstName: "Augusta",
+    });
+    expect(preserved.payload.after).toMatchObject({
+      displayName: "The Countess",
+      firstName: "Augusta",
+    });
+
+    const derived = await run(tools, "propose_edit_contact", {
+      contactId: combined!.id,
+      firstName: "Augusta",
+    });
+    expect(derived.payload.after).toMatchObject({ displayName: "Augusta Lovelace" });
+
+    const cleared = await run(tools, "propose_edit_contact", {
+      contactId: custom!.id,
+      displayName: "",
+    });
+    expect(cleared.payload.after.displayName).toBe("Ada Lovelace");
+  });
+
+  test("a no-op edit is refused", async () => {
+    const { db, registry, sync } = await setup();
+    await sync();
+    const page = await listContacts(db, "u1", { query: "ada@example.ch", limit: 10 });
+    const ada = page.items.find((item) => item.fromAddressBook)!;
+    const tools = toolMap(db, registry);
+    const noop = await run(tools, "propose_edit_contact", {
+      contactId: ada.id,
+      organization: "Analytical Engines",
+    });
+    expect(noop).toEqual({ error: "No changes to save." });
+  });
+
+  test("a merged contact with several cards stays most-recent first and chat asks which card", async () => {
+    const { db, account, registry } = await setup();
+    const [older, newer] = await db
+      .insert(contacts)
+      .values([
+        {
+          provider: "infomaniak",
+          accountId: account.id,
+          addressBook: "/books/old/",
+          externalId: "/books/old/multi.vcf",
+          displayName: "Multi Person",
+          emails: [{ value: "multi@example.ch" }],
+          phones: [],
+          vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+          updatedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          provider: "infomaniak",
+          accountId: account.id,
+          addressBook: "/books/new/",
+          externalId: "/books/new/multi.vcf",
+          displayName: "Multi Person",
+          emails: [{ value: "multi@example.ch" }],
+          phones: [],
+          vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+          updatedAt: new Date("2026-06-01T00:00:00Z"),
+        },
+      ])
+      .returning();
+    const page = await listContacts(db, "u1", { query: "multi@example.ch", limit: 10 });
+    expect(page.items[0]!.cardIds).toEqual([newer!.id, older!.id]);
+    const detail = await getContact(db, "u1", page.items[0]!.id);
+    expect(detail.cards.map((card) => card.id)).toEqual([newer!.id, older!.id]);
+
+    const tools = toolMap(db, registry);
+    for (const tool of ["propose_edit_contact", "propose_delete_contact"] as const) {
+      const result = await run(tools, tool, {
+        name: "Multi Person",
+        ...(tool === "propose_edit_contact" ? { organization: "New Org" } : {}),
+      });
+      expect(result).toEqual({ error: expect.stringContaining("several address book entries") });
+      expect(result.error).toContain(older!.id);
+      expect(result.error).toContain(newer!.id);
+    }
+    const explicit = await run(tools, "propose_edit_contact", {
+      contactId: older!.id,
+      organization: "Old book only",
+    });
+    expect(explicit.payload).toMatchObject({ cardId: older!.id });
+  });
+
+  test("a contact with several email addresses asks which one to use", async () => {
+    const { db, account, registry } = await setup();
+    await db.insert(contacts).values([
+      {
+        provider: "infomaniak",
+        accountId: account.id,
+        addressBook: "/books/1/",
+        externalId: "/books/1/two-emails.vcf",
+        displayName: "Two Emails",
+        emails: [{ value: "a@example.ch" }, { value: "b@example.ch" }],
+        phones: [],
+        vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+      },
+      {
+        provider: "infomaniak",
+        accountId: account.id,
+        addressBook: "/books/1/",
+        externalId: "/books/1/cc.vcf",
+        displayName: "Copy Person",
+        emails: [{ value: "copy@example.ch" }],
+        phones: [],
+        vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+      },
+    ]);
+    await createMailAccount(db, key, {
+      userId: "u1",
+      provider: "gmail",
+      email: "me@example.com",
+      password: "pw",
+    });
+    const tools = toolMap(db, registry);
+    const several = await run(tools, "create_proposal", {
+      actionType: "send_email",
+      summary: "Email Two Emails",
+      payload: { to: ["Two Emails"], subject: "Hello", text: "Hi." },
+    });
+    expect(several).toEqual({ error: expect.stringContaining("several email addresses") });
+
+    const copied = await run(tools, "create_proposal", {
+      actionType: "send_email",
+      summary: "Email Copy Person",
+      payload: {
+        to: ["other@example.com"],
+        cc: ["Copy Person"],
+        subject: "Hello",
+        text: "Hi.",
+      },
+    });
+    expect(copied.status).toBe("pending");
+    const [stored] = await db.select().from(proposals).where(eq(proposals.id, copied.id));
+    expect(stored?.payload.cc).toEqual(["copy@example.ch"]);
+  });
+
+  test("resolves an exact name across more than 20 matches", async () => {
+    const { db, account, registry } = await setup();
+    const many = Array.from({ length: 25 }, (_, index) => ({
+      provider: "infomaniak" as const,
+      accountId: account.id,
+      addressBook: "/books/1/",
+      externalId: `/books/1/person-${index}.vcf`,
+      displayName: `Person ${String(index).padStart(2, "0")}`,
+      organization: "Zed Exact",
+      emails: [{ value: `person-${index}@example.ch` }],
+      phones: [],
+      vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+    }));
+    await db.insert(contacts).values([
+      ...many,
+      {
+        provider: "infomaniak",
+        accountId: account.id,
+        addressBook: "/books/1/",
+        externalId: "/books/1/zed.vcf",
+        displayName: "Zed Exact",
+        emails: [{ value: "zed@example.ch" }],
+        phones: [],
+        vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+      },
+    ]);
+    const tools = toolMap(db, registry);
+    const edit = await run(tools, "propose_edit_contact", {
+      name: "Zed Exact",
+      organization: "Resolved Ltd",
+    });
+    expect(edit.status).toBe("pending");
+    expect(edit.payload.after.displayName).toBe("Zed Exact");
+    expect(edit.payload.before.emails).toEqual([{ value: "zed@example.ch" }]);
+  });
+
+  test("synced contacts exceeding write limits can still be edited and deleted", async () => {
+    const { db, account, registry } = await setup();
+    const longName = "Long Name ".repeat(80).trim();
+    const longNotes = "N".repeat(10_050);
+    const [row] = await db
+      .insert(contacts)
+      .values({
+        provider: "infomaniak",
+        accountId: account.id,
+        addressBook: "/books/1/",
+        externalId: "/books/1/long.vcf",
+        displayName: longName,
+        notes: longNotes,
+        emails: Array.from({ length: 55 }, (_, index) => ({
+          value: `person-${index}@example.ch`,
+        })),
+        phones: [],
+        vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+      })
+      .returning();
+    const tools = toolMap(db, registry);
+    const edit = await run(tools, "propose_edit_contact", {
+      contactId: row!.id,
+      organization: "Short Org",
+    });
+    expect(edit.status).toBe("pending");
+    expect(edit.payload.before.displayName).toBe(longName);
+    expect(edit.payload.after).toMatchObject({
+      displayName: longName,
+      organization: "Short Org",
+      notes: longNotes,
+    });
+    expect(edit.payload.after.emails).toHaveLength(55);
+    const deletion = await run(tools, "propose_delete_contact", { contactId: row!.id });
+    expect(deletion.status).toBe("pending");
+  });
+
+  test("keeps same-value email and phone entries with distinct types and rejects invalid types", async () => {
+    const { db, registry } = await setup();
+    const tools = toolMap(db, registry);
+    const kept = await run(tools, "propose_create_contact", {
+      displayName: "Typed Person",
+      emails: [
+        { value: "typed@example.com", type: "work" },
+        { value: "typed@example.com", type: "home" },
+      ],
+      phones: [
+        { value: "+41 79 555 01 01", type: "cell" },
+        { value: "+41 79 555 01 01", type: "work" },
+      ],
+    });
+    expect(kept.payload.after.emails).toEqual([
+      { value: "typed@example.com", type: "work" },
+      { value: "typed@example.com", type: "home" },
+    ]);
+    expect(kept.payload.after.phones).toHaveLength(2);
+    const invalid = await run(tools, "propose_create_contact", {
+      displayName: "Bad Type",
+      emails: [{ value: "bad@example.com", type: "work phone" }],
+    });
+    expect(invalid).toEqual({ error: expect.stringContaining("letters, numbers and hyphens") });
   });
 });
