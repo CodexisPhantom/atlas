@@ -169,6 +169,7 @@ function eventValues(
     start: new Date(event.start),
     end: new Date(event.end),
     allDay: event.allDay,
+    transparent: event.transparent ?? false,
     recurring: event.recurring,
     organizer: event.organizer ?? null,
   };
@@ -186,6 +187,7 @@ function eventDiffers(existing: EventRow, values: ReturnType<typeof eventValues>
     existing.start.getTime() !== values.start.getTime() ||
     existing.end.getTime() !== values.end.getTime() ||
     existing.allDay !== values.allDay ||
+    existing.transparent !== values.transparent ||
     existing.recurring !== values.recurring ||
     organizerKey(existing.organizer) !== organizerKey(values.organizer)
   );
@@ -238,6 +240,7 @@ async function writeEvent(
           start: excluded(calEvents.start),
           end: excluded(calEvents.end),
           allDay: excluded(calEvents.allDay),
+          transparent: excluded(calEvents.transparent),
           recurring: excluded(calEvents.recurring),
           organizer: excluded(calEvents.organizer),
         },

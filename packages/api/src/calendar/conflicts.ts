@@ -15,6 +15,8 @@ export type CalendarConflictReport = {
   conflicts: CalendarConflict[];
   /** True when more events overlap the period than the query limit. */
   truncated: boolean;
+  /** Set by a tool when the requested period extends past the mirrored window. */
+  warning?: string;
 };
 
 /**
@@ -33,7 +35,11 @@ export async function findCalendarConflicts(
     Math.max(options.limit ?? DEFAULT_CONFLICT_LIMIT, 1),
     DEFAULT_CALENDAR_EVENT_LIMIT,
   );
-  const { events, truncated } = await listCalendarEvents(db, userId, range, { limit });
+  const { events, truncated } = await listCalendarEvents(db, userId, range, {
+    limit,
+    includeNotes: false,
+    excludeNonBlocking: true,
+  });
   return {
     conflicts: events.map((event) => ({
       id: event.id,
