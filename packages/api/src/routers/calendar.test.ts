@@ -260,4 +260,92 @@ describe("calendar router", () => {
     const rows = await db.select().from(calAccounts).where(eq(calAccounts.id, account.id));
     expect(rows).toHaveLength(0);
   });
+
+  test("interprets conflict periods in the requested time zone", async () => {
+    const account = await createCalendarAccount(db, key, {
+      userId,
+      provider: "infomaniak",
+      email: "zones@ik.me",
+      username: "AB12345",
+      password: "password",
+    });
+    const [calendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: account.id,
+        href: "https://sync.infomaniak.com/calendars/AB12345/zones/",
+        name: "Zones",
+        color: "#2E7D32FF",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const earlyZurich = crypto.randomUUID();
+    const earlyNewYork = crypto.randomUUID();
+    const midday = crypto.randomUUID();
+    await db.insert(calEvents).values([
+      {
+        id: earlyZurich,
+        accountId: account.id,
+        calendarId: calendar!.id,
+        externalId: earlyZurich,
+        uid: earlyZurich,
+        resourceHref: "https://example.test/early-zurich.ics",
+        summary: "Tôt Zurich",
+        status: "CONFIRMED",
+        start: new Date("2032-02-10T23:30:00Z"),
+        end: new Date("2032-02-10T23:45:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+      {
+        id: earlyNewYork,
+        accountId: account.id,
+        calendarId: calendar!.id,
+        externalId: earlyNewYork,
+        uid: earlyNewYork,
+        resourceHref: "https://example.test/early-ny.ics",
+        summary: "Tôt New York",
+        status: "CONFIRMED",
+        start: new Date("2032-02-11T04:30:00Z"),
+        end: new Date("2032-02-11T04:45:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+      {
+        id: midday,
+        accountId: account.id,
+        calendarId: calendar!.id,
+        externalId: midday,
+        uid: midday,
+        resourceHref: "https://example.test/midday.ics",
+        summary: "Midi",
+        status: "CONFIRMED",
+        start: new Date("2032-02-11T06:00:00Z"),
+        end: new Date("2032-02-11T06:30:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+    ]);
+
+    const utc = await call(
+      calendarRouter.conflicts,
+      { start: "2032-02-11", end: "2032-02-12", timeZone: "UTC" },
+      { context: contextFor(userId) },
+    );
+    expect(utc.conflicts.map((event) => event.id)).toEqual([earlyNewYork, midday]);
+
+    const zurich = await call(
+      calendarRouter.conflicts,
+      { start: "2032-02-11", end: "2032-02-12", timeZone: "Europe/Zurich" },
+      { context: contextFor(userId) },
+    );
+    expect(zurich.conflicts.map((event) => event.id)).toEqual([earlyZurich, earlyNewYork, midday]);
+
+    const newYork = await call(
+      calendarRouter.conflicts,
+      { start: "2032-02-11", end: "2032-02-12", timeZone: "America/New_York" },
+      { context: contextFor(userId) },
+    );
+    expect(newYork.conflicts.map((event) => event.id)).toEqual([midday]);
+  });
 });

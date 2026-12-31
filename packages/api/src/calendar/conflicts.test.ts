@@ -1,6 +1,6 @@
 import type { Database } from "@atlas/db";
 import { user } from "@atlas/db/schema/auth";
-import { calCalendars, calEvents } from "@atlas/db/schema/calendar";
+import { calCalendars, calEventAttendees, calEvents } from "@atlas/db/schema/calendar";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 
@@ -68,14 +68,41 @@ type EventInput = {
   start: string;
   end: string;
   allDay?: boolean;
+  recurring?: boolean;
   status?: string | null;
+  transparent?: boolean;
+  declinedByOwner?: boolean;
   owner?: "u1" | "u2";
+  calendar?: "primary" | "other";
 };
+
+let secondCalendarId: string | null = null;
+
+async function otherCalendarOfOwner(): Promise<string> {
+  if (secondCalendarId) return secondCalendarId;
+  const [calendar] = await db
+    .insert(calCalendars)
+    .values({
+      accountId,
+      href: "https://sync.infomaniak.com/calendars/AB12345/shared/",
+      name: "Partagé",
+      color: "#6A1B9AFF",
+      supportedComponents: ["VEVENT"],
+    })
+    .returning();
+  secondCalendarId = calendar!.id;
+  return secondCalendarId;
+}
 
 async function addEvent(input: EventInput): Promise<string> {
   const id = crypto.randomUUID();
   const ownerAccount = input.owner === "u2" ? otherAccountId : accountId;
-  const ownerCalendar = input.owner === "u2" ? otherCalendarId : calendarId;
+  const ownerCalendar =
+    input.owner === "u2"
+      ? otherCalendarId
+      : input.calendar === "other"
+        ? await otherCalendarOfOwner()
+        : calendarId;
   await db.insert(calEvents).values({
     id,
     accountId: ownerAccount,
@@ -88,8 +115,18 @@ async function addEvent(input: EventInput): Promise<string> {
     start: new Date(input.start),
     end: new Date(input.end),
     allDay: input.allDay ?? false,
-    recurring: false,
+    transparent: input.transparent ?? false,
+    recurring: input.recurring ?? false,
   });
+  if (input.declinedByOwner) {
+    await db.insert(calEventAttendees).values({
+      eventId: id,
+      email: "ADA@ik.me",
+      name: "Ada",
+      role: "REQ-PARTICIPANT",
+      status: "DECLINED",
+    });
+  }
   return id;
 }
 
@@ -123,7 +160,7 @@ describe("findCalendarConflicts", () => {
       end: "2030-01-10T16:00:00Z",
     });
     await addEvent({
-      summary: "Annulé",
+      summary: "AnnulÃ©",
       start: "2030-01-10T14:00:00Z",
       end: "2030-01-10T15:00:00Z",
       status: "cancelled",
@@ -181,7 +218,7 @@ describe("findCalendarConflicts", () => {
 
   test("matches zero-duration reminders at the start and inside the period only", async () => {
     const atStart = await addEvent({
-      summary: "Au début",
+      summary: "Au dÃ©but",
       start: "2030-03-10T12:00:00Z",
       end: "2030-03-10T12:00:00Z",
     });
@@ -191,7 +228,7 @@ describe("findCalendarConflicts", () => {
       end: "2030-03-10T12:30:00Z",
     });
     await addEvent({
-      summary: "À la fin",
+      summary: "Ã€ la fin",
       start: "2030-03-10T13:00:00Z",
       end: "2030-03-10T13:00:00Z",
     });
@@ -229,5 +266,144 @@ describe("findCalendarConflicts", () => {
     );
     expect(all.conflicts).toHaveLength(3);
     expect(all.truncated).toBe(false);
+  });
+
+  test("includes recurring occurrences, cross-calendar events, tentative and null statuses", async () => {
+    const first = await addEvent({
+      summary: "Réunion récurrente",
+      start: "2030-05-10T09:00:00Z",
+      end: "2030-05-10T10:00:00Z",
+      recurring: true,
+    });
+    const second = await addEvent({
+      summary: "Réunion récurrente",
+      start: "2030-05-17T09:00:00Z",
+      end: "2030-05-17T10:00:00Z",
+      recurring: true,
+    });
+    const tentative = await addEvent({
+      summary: "Peut-être",
+      start: "2030-05-10T09:30:00Z",
+      end: "2030-05-10T10:30:00Z",
+      status: "TENTATIVE",
+      calendar: "other",
+    });
+    const noStatus = await addEvent({
+      summary: "Sans statut",
+      start: "2030-05-17T09:30:00Z",
+      end: "2030-05-17T10:30:00Z",
+      status: null,
+    });
+
+    const firstWeek = await findCalendarConflicts(
+      db,
+      userId,
+      range("2030-05-10T09:15:00Z", "2030-05-10T09:45:00Z"),
+    );
+    expect(firstWeek.conflicts.map((event) => event.id)).toEqual([first, tentative]);
+    expect(firstWeek.conflicts[0]).toMatchObject({ recurring: true });
+    expect(firstWeek.conflicts[1]).toMatchObject({
+      status: "TENTATIVE",
+      calendar: { name: "Partagé", color: "#6A1B9AFF" },
+    });
+
+    const secondWeek = await findCalendarConflicts(
+      db,
+      userId,
+      range("2030-05-17T09:15:00Z", "2030-05-17T09:45:00Z"),
+    );
+    expect(secondWeek.conflicts.map((event) => event.id)).toEqual([second, noStatus]);
+    expect(secondWeek.conflicts[1]!.status).toBeNull();
+  });
+
+  test("handles multi-day all-day events and zero-duration all-day events", async () => {
+    const trip = await addEvent({
+      summary: "Voyage",
+      start: "2030-06-10T00:00:00Z",
+      end: "2030-06-13T00:00:00Z",
+      allDay: true,
+    });
+    const single = await addEvent({
+      summary: "Journée",
+      start: "2030-06-11T00:00:00Z",
+      end: "2030-06-12T00:00:00Z",
+      allDay: true,
+    });
+    const zeroAllDay = await addEvent({
+      summary: "Rappel journée",
+      start: "2030-06-12T00:00:00Z",
+      end: "2030-06-12T00:00:00Z",
+      allDay: true,
+    });
+    const lastDay = await findCalendarConflicts(
+      db,
+      userId,
+      range("2030-06-12T12:00:00Z", "2030-06-12T13:00:00Z"),
+    );
+    expect(lastDay.conflicts.map((event) => event.id)).toEqual([trip, zeroAllDay]);
+    expect(lastDay.conflicts.some((event) => event.id === single)).toBe(false);
+  });
+
+  test("excludes events the account owner declined and transparent events", async () => {
+    const accepted = await addEvent({
+      summary: "Accepté",
+      start: "2030-07-10T09:00:00Z",
+      end: "2030-07-10T10:00:00Z",
+    });
+    await addEvent({
+      summary: "Refusé",
+      start: "2030-07-10T09:00:00Z",
+      end: "2030-07-10T10:00:00Z",
+      declinedByOwner: true,
+    });
+    await addEvent({
+      summary: "Libre",
+      start: "2030-07-10T09:00:00Z",
+      end: "2030-07-10T10:00:00Z",
+      transparent: true,
+    });
+
+    const result = await findCalendarConflicts(
+      db,
+      userId,
+      range("2030-07-10T08:30:00Z", "2030-07-10T10:30:00Z"),
+    );
+    expect(result.conflicts.map((event) => event.id)).toEqual([accepted]);
+  });
+
+  test("clamps the limit to at least one and at most the default maximum", async () => {
+    const rows = Array.from({ length: 501 }, (_, index) => {
+      const id = crypto.randomUUID();
+      const start = new Date("2030-08-10T09:00:00Z");
+      return {
+        id,
+        accountId,
+        calendarId,
+        externalId: id,
+        uid: id,
+        resourceHref: `https://example.test/${id}.ics`,
+        summary: `Clamp ${index}`,
+        status: "CONFIRMED",
+        start,
+        end: new Date(start.getTime() + 60_000),
+        allDay: false,
+        transparent: false,
+        recurring: false,
+      };
+    });
+    await db.insert(calEvents).values(rows);
+    const query = range("2030-08-10T08:00:00Z", "2030-08-10T10:00:00Z");
+
+    const zero = await findCalendarConflicts(db, userId, query, { limit: 0 });
+    expect(zero.conflicts).toHaveLength(1);
+    expect(zero.truncated).toBe(true);
+
+    const negative = await findCalendarConflicts(db, userId, query, { limit: -5 });
+    expect(negative.conflicts).toHaveLength(1);
+    expect(negative.truncated).toBe(true);
+
+    const huge = await findCalendarConflicts(db, userId, query, { limit: 10_000 });
+    expect(huge.conflicts).toHaveLength(500);
+    expect(huge.truncated).toBe(true);
   });
 });

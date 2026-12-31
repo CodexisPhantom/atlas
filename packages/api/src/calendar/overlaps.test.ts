@@ -80,4 +80,60 @@ describe("conflictingEventIds", () => {
     ]);
     expect(ids).toEqual(new Set(["trip", "single"]));
   });
+
+  test("returns no ids for an empty list or a single event", () => {
+    expect(conflictingEventIds([])).toEqual(new Set());
+    expect(conflictingEventIds([event({ id: "only" })])).toEqual(new Set());
+  });
+
+  test("matches a zero-duration timed event against an all-day event on its local date", () => {
+    const events = [
+      event({
+        id: "all-day",
+        allDay: true,
+        start: "2026-11-12T00:00:00Z",
+        end: "2026-11-13T00:00:00Z",
+      }),
+      event({ id: "point", start: "2026-11-12T10:00:00Z", end: "2026-11-12T10:00:00Z" }),
+      event({ id: "next-day", start: "2026-11-13T10:00:00Z", end: "2026-11-13T10:00:00Z" }),
+    ];
+    expect(conflictingEventIds(events, ZURICH)).toEqual(new Set(["all-day", "point"]));
+  });
+
+  test("a timed event ending at local midnight does not overlap the next all-day day", () => {
+    const events = [
+      event({
+        id: "evening",
+        start: "2026-11-12T22:00:00Z",
+        end: "2026-11-12T23:00:00Z",
+      }),
+      event({
+        id: "thursday",
+        allDay: true,
+        start: "2026-11-12T00:00:00Z",
+        end: "2026-11-13T00:00:00Z",
+      }),
+      event({
+        id: "friday",
+        allDay: true,
+        start: "2026-11-13T00:00:00Z",
+        end: "2026-11-14T00:00:00Z",
+      }),
+    ];
+    expect(conflictingEventIds(events, ZURICH)).toEqual(new Set(["evening", "thursday"]));
+  });
+
+  test("falls back to UTC for an invalid time zone", () => {
+    const events = [
+      event({
+        id: "all-day",
+        allDay: true,
+        start: "2026-11-12T00:00:00Z",
+        end: "2026-11-13T00:00:00Z",
+      }),
+      event({ id: "late-utc", start: "2026-11-12T23:30:00Z", end: "2026-11-12T23:45:00Z" }),
+      event({ id: "early-next", start: "2026-11-13T00:30:00Z", end: "2026-11-13T00:45:00Z" }),
+    ];
+    expect(conflictingEventIds(events, "Mars/Olympus")).toEqual(new Set(["all-day", "late-utc"]));
+  });
 });
