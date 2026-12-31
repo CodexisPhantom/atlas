@@ -242,3 +242,71 @@ describe("calendar chat tool", () => {
     expect(text).toBe("Call +41 79 123 45 67 at 10:00.");
   });
 });
+
+describe("calendar conflict tool", () => {
+  test("is registered and reports overlapping events from the mirror", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch");
+    try {
+      expect(tools.check_conflicts).toBeDefined();
+      expect(tools.check_conflicts!.definition.description).toContain("proposal");
+      expect(tools.check_conflicts!.definition.description).toContain("mirror");
+      const result = (await tools.check_conflicts!.run(
+        { start: "2026-11-12T14:30:00Z", end: "2026-11-12T15:30:00Z" },
+        { id: "call-conflict", name: "check_conflicts", arguments: {} },
+      )) as {
+        conflicts: { summary: string; calendar: { name: string } }[];
+        truncated: boolean;
+      };
+      expect(result.truncated).toBe(false);
+      expect(result.conflicts).toHaveLength(1);
+      expect(result.conflicts[0]).toMatchObject({
+        summary: "Déjeuner avec Marie",
+        calendar: { name: "Personnel" },
+      });
+
+      const clear = (await tools.check_conflicts!.run(
+        { start: "2026-11-12T15:00:00Z", end: "2026-11-12T16:00:00Z" },
+        { id: "call-clear", name: "check_conflicts", arguments: {} },
+      )) as { conflicts: unknown[] };
+      expect(clear.conflicts).toEqual([]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("returns an error the model can act on for an invalid period", async () => {
+    const result = await tools.check_conflicts!.run(
+      { start: "Thursday", end: "Friday" },
+      { id: "call-conflict-invalid", name: "check_conflicts", arguments: {} },
+    );
+    expect(result).toEqual({ error: expect.stringContaining("start must be") });
+  });
+
+  test("masks conflict text with the chat vault and restores it", async () => {
+    const eventId = crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id: eventId,
+      accountId,
+      calendarId,
+      externalId: eventId,
+      uid: eventId,
+      resourceHref: "https://example.test/conflict-phone.ics",
+      summary: "Call Marie at +41 79 123 45 67",
+      location: "Genève",
+      status: "CONFIRMED",
+      start: new Date("2030-06-10T09:00:00Z"),
+      end: new Date("2030-06-10T10:00:00Z"),
+      allDay: false,
+      recurring: false,
+    });
+    const result = (await tools.check_conflicts!.run(
+      { start: "2030-06-10T09:30:00Z", end: "2030-06-10T10:30:00Z" },
+      { id: "call-conflict-mask", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: { summary: string }[] };
+    const serialized = JSON.stringify(result);
+    expect(result.conflicts[0]!.summary).toContain("<PHONE_");
+    expect(serialized).not.toContain("+41 79 123 45 67");
+    expect(tools.check_conflicts!.restoreText!(serialized)).toContain("+41 79 123 45 67");
+  });
+});
