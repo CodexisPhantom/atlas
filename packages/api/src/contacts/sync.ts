@@ -49,13 +49,16 @@ const contactColumns = {
   vcard: contacts.vcard,
 };
 
-/** Upserts one contact. Returns "inserted", "updated" or null when nothing differed. */
-async function upsertContact(
+/**
+ * Upserts one contact. Returns its id and whether it was inserted, updated or unchanged.
+ * The id is returned even when no column differed, so callers can link to the row.
+ */
+export async function upsertMirrorContact(
   db: Database,
   account: CardAccount,
   addressBook: string,
   contact: ContactCard,
-): Promise<"inserted" | "updated" | null> {
+): Promise<{ id: string; status: "inserted" | "updated" | "unchanged" } | null> {
   const rows = await db
     .insert(contacts)
     .values({
@@ -78,11 +81,24 @@ async function upsertContact(
       target: [contacts.provider, contacts.accountId, contacts.externalId],
       ...updateIfDistinct(contactColumns),
     })
-    .returning({ inserted: sql<boolean>`(xmax = 0)` });
-  return rows[0] ? (rows[0].inserted ? "inserted" : "updated") : null;
+    .returning({ id: contacts.id, inserted: sql<boolean>`(xmax = 0)` });
+  if (rows[0]) {
+    return { id: rows[0].id, status: rows[0].inserted ? "inserted" : "updated" };
+  }
+  const [existing] = await db
+    .select({ id: contacts.id })
+    .from(contacts)
+    .where(
+      and(
+        eq(contacts.provider, account.provider),
+        eq(contacts.accountId, account.id),
+        eq(contacts.externalId, contact.href),
+      ),
+    );
+  return existing ? { id: existing.id, status: "unchanged" } : null;
 }
 
-async function deleteContact(
+export async function removeMirrorContact(
   db: Database,
   account: CardAccount,
   externalId: string,
@@ -195,7 +211,10 @@ async function saveAddressBook(
 
 const activeAccountSyncs = new Map<string, Promise<void>>();
 
-async function withAccountSyncLock<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+export async function withAccountSyncLock<T>(
+  accountId: string,
+  run: () => Promise<T>,
+): Promise<T> {
   const previous = activeAccountSyncs.get(accountId) ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -232,12 +251,12 @@ async function syncAddressBook(
     const live = new Set<string>();
     for (const change of changes.changes) {
       if (change.type === "delete") {
-        if (await deleteContact(tx, account, change.href)) stats.deleted++;
+        if (await removeMirrorContact(tx, account, change.href)) stats.deleted++;
         continue;
       }
       live.add(change.contact.href);
-      const result = await upsertContact(tx, account, book.href, change.contact);
-      if (result) stats[result]++;
+      const result = await upsertMirrorContact(tx, account, book.href, change.contact);
+      if (result && result.status !== "unchanged") stats[result.status]++;
     }
     if (changes.reset) {
       stats.deleted += await deleteMissing(tx, account, book.href, live);
