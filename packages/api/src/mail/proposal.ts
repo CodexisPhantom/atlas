@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import type { ProposalType } from "../capabilities/types";
+import { resolveRecipientEmail } from "../contacts/manage";
 import { listMailAccounts, MailAccountNotFoundError, withMailAccount } from "./accounts";
 import type { MailConnectionConfig, MailConnector } from "./connector";
 import { hasUnresolvedPlaceholder } from "./instructions";
@@ -45,13 +46,40 @@ export async function prepareEmail(
     const addresses = accounts.map((candidate) => candidate.email).join(", ");
     return { error: `Set \`from\` to one of: ${addresses}. Ask the user if it is unclear.` };
   }
-  const completed = { ...payload, accountId: account.id, from: account.email };
+  let completed: Record<string, unknown> = { ...payload, accountId: account.id, from: account.email };
+  for (const key of ["to", "cc"] as const) {
+    const resolved = await resolveRecipients(db, userId, completed[key]);
+    if ("error" in resolved) return { error: resolved.error };
+    completed = { ...completed, [key]: resolved.value };
+  }
   const parsed = sendEmailSchema.safeParse(completed);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`);
     return { error: `Invalid email payload: ${issues.join("; ")}` };
   }
   return { payload: completed };
+}
+
+/** Turns a contact name in a recipient list into its address; ambiguous names ask the user. */
+async function resolveRecipients(
+  db: Database,
+  userId: string,
+  value: unknown,
+): Promise<{ value: unknown } | { error: string }> {
+  if (!Array.isArray(value)) return { value };
+  const resolved: unknown[] = [];
+  for (const entry of value) {
+    if (typeof entry === "string" && entry.trim() && !entry.includes("@")) {
+      const contact = await resolveRecipientEmail(db, userId, entry);
+      if (contact && "error" in contact) return contact;
+      if (contact) {
+        resolved.push(contact.email);
+        continue;
+      }
+    }
+    resolved.push(entry);
+  }
+  return { value: resolved };
 }
 
 function containsPlaceholder(value: unknown): boolean {

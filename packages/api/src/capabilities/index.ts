@@ -3,6 +3,8 @@ import type { Database } from "@atlas/db";
 import type { Vault } from "@atlas/privacy";
 
 import { createCalendarCapability } from "../calendar/capability";
+import { createContactsCapability } from "../contacts/capability";
+import type { CardConnectionConfig, CardConnector } from "../contacts/connector";
 import { createMailCapability } from "../mail/capability";
 import type { MailPrivacyConfig } from "../mail/privacy-config";
 import { createNotesCapability } from "../notes/capability";
@@ -21,6 +23,8 @@ export type CapabilityOptions = {
   vault?: Vault;
   /** Test seam for relative dates read by task tools. */
   now?: () => Date;
+  /** Test seam for CardDAV writes executed from the contacts capability. */
+  cardOpen?: (config: CardConnectionConfig) => Promise<CardConnector>;
 };
 
 /** Capabilities shipped with Atlas. Add a capability here and nothing in chat changes. */
@@ -30,5 +34,12 @@ export function createCapabilityRegistry(options: CapabilityOptions) {
   registry.register(createCalendarCapability(options));
   registry.register(createNotesCapability({ db: options.db }));
   registry.register(createTasksCapability({ db: options.db, registry, now: options.now }));
+  registry.register(
+    createContactsCapability({
+      db: options.db,
+      encryptionKey: options.encryptionKey,
+      open: options.cardOpen,
+    }),
+  );
   return registry;
 }

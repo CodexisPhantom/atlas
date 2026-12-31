@@ -21,8 +21,45 @@
 	type Proposal = Awaited<ReturnType<typeof client.approvals.list>>[number];
 	// Chat-made proposals can carry `to` as a string and `body` instead of `text`, so read loosely.
 	type SendEmail = { from?: string; to?: string | string[]; cc?: string | string[]; subject?: string; text?: string; body?: string };
+	type ContactField = { value?: string; type?: string };
+	type ContactSnapshot = {
+		displayName?: string;
+		firstName?: string | null;
+		lastName?: string | null;
+		organization?: string | null;
+		emails?: ContactField[];
+		phones?: ContactField[];
+		notes?: string | null;
+	};
 	const list = (value: unknown) =>
 		(Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : []).map(String);
+	const snapshot = (value: unknown): ContactSnapshot | null =>
+		value && typeof value === 'object' && !Array.isArray(value) ? (value as ContactSnapshot) : null;
+	const fieldList = (fields: ContactField[] | undefined) =>
+		(fields ?? [])
+			.map((field) => (field.type ? `${field.value} (${field.type})` : String(field.value ?? '')))
+			.filter(Boolean)
+			.join(', ') || 'none';
+	const contactLines = (contact: ContactSnapshot) =>
+		[
+			['Name', contact.displayName ?? 'none'],
+			...(contact.firstName ? [['First name', contact.firstName] as const] : []),
+			...(contact.lastName ? [['Last name', contact.lastName] as const] : []),
+			['Emails', fieldList(contact.emails)],
+			['Phones', fieldList(contact.phones)],
+			['Organization', contact.organization ?? 'none'],
+			...(contact.notes ? [['Notes', contact.notes] as const] : [])
+		];
+	const contactDiff = (before: ContactSnapshot, after: ContactSnapshot) =>
+		[
+			['Name', before.displayName ?? 'none', after.displayName ?? 'none'],
+			['First name', before.firstName ?? 'none', after.firstName ?? 'none'],
+			['Last name', before.lastName ?? 'none', after.lastName ?? 'none'],
+			['Emails', fieldList(before.emails), fieldList(after.emails)],
+			['Phones', fieldList(before.phones), fieldList(after.phones)],
+			['Organization', before.organization ?? 'none', after.organization ?? 'none'],
+			['Notes', before.notes ?? 'none', after.notes ?? 'none']
+		].filter(([, oldValue, newValue]) => oldValue !== newValue);
 
 	const queryClient = useQueryClient();
 	const listKey = orpc.approvals.list.queryKey();
@@ -39,7 +76,7 @@
 	let editing = $state<{ id: string; summary: string; payload: string } | null>(null);
 	let editError = $state<string | null>(null);
 	let rejecting = $state<string | null>(null);
-	let approving = $state<{ id: string; updatedAt: Proposal['updatedAt'] } | null>(null);
+	let approving = $state<{ id: string; updatedAt: Proposal['updatedAt']; actionType: string } | null>(null);
 	let liveError = $state<string | null>(null);
 	let copied = $state<string | null>(null);
 	let expanded = $state<Record<string, boolean>>({});
@@ -75,7 +112,10 @@
 		create_task: 'Create task',
 		prioritize_task: 'Prioritize task',
 		set_task_due_date: 'Set due date',
-		complete_task: 'Complete task'
+		complete_task: 'Complete task',
+		create_contact: 'Create contact',
+		edit_contact: 'Edit contact',
+		delete_contact: 'Delete contact'
 	};
 	const actionLabel = (actionType: string) =>
 		actionLabels[actionType] ?? actionType.replaceAll('_', ' ');
@@ -109,10 +149,16 @@
 	}
 
 	function onApproveClick(proposal: Proposal) {
-		if (proposal.actionType === 'send_email') {
-			approving = { id: proposal.id, updatedAt: proposal.updatedAt };
+		if (proposal.actionType === 'send_email' || proposal.actionType === 'delete_contact') {
+			approving = {
+				id: proposal.id,
+				updatedAt: proposal.updatedAt,
+				actionType: proposal.actionType
+			};
 		} else approve(proposal);
 	}
+
+	const approvingDeleteContact = $derived(approving?.actionType === 'delete_contact');
 
 	function confirmApprove() {
 		const proposal = approving;
@@ -206,6 +252,38 @@
 						</Button>
 					{/if}
 				</div>
+			{:else if proposal.actionType.endsWith('_contact')}
+				{@const before = snapshot(proposal.payload.before)}
+				{@const after = snapshot(proposal.payload.after)}
+				{#if before && !after}
+					<p class="text-xs text-muted-foreground">Removes the address book entry.</p>
+					<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+						{#each contactLines(before) as [label, value]}
+							<dt class="text-muted-foreground">{label}</dt>
+							<dd class="break-all">{value}</dd>
+						{/each}
+					</dl>
+				{:else if !before && after}
+					<p class="text-xs text-muted-foreground">New contact.</p>
+					<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+						{#each contactLines(after) as [label, value]}
+							<dt class="text-muted-foreground">{label}</dt>
+							<dd class="break-all">{value}</dd>
+						{/each}
+					</dl>
+				{:else if before && after}
+					<div class="flex flex-col gap-2 text-sm">
+						{#each contactDiff(before, after) as [label, oldValue, newValue]}
+							<div class="rounded-lg border bg-muted/40 px-3 py-2">
+								<span class="text-xs text-muted-foreground">{label}</span>
+								<p class="break-all text-muted-foreground line-through">{oldValue}</p>
+								<p class="break-all font-medium">{newValue}</p>
+							</div>
+						{/each}
+					</div>
+				{:else if proposal.preview}
+					<p class="whitespace-pre-wrap rounded-lg border bg-muted/40 px-3 py-2 text-sm">{proposal.preview}</p>
+				{/if}
 			{:else}
 				{@const json = JSON.stringify(proposal.payload, null, 2)}
 				{#if proposal.preview}
@@ -379,8 +457,10 @@
 
 <ConfirmDialog
 	bind:open={() => approving !== null, (isOpen) => !isOpen && (approving = null)}
-	title="Send this email?"
-	description="Approving sends the message immediately. Sending cannot be undone."
-	confirmLabel="Send email"
+	title={approvingDeleteContact ? 'Delete this contact?' : 'Send this email?'}
+	description={approvingDeleteContact
+		? 'Approving removes the address book entry from the provider. Mail history stays.'
+		: 'Approving sends the message immediately. Sending cannot be undone.'}
+	confirmLabel={approvingDeleteContact ? 'Delete contact' : 'Send email'}
 	onconfirm={confirmApprove}
 />
