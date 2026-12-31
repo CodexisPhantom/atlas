@@ -43,6 +43,7 @@
 	let accountsLoaded = $state(false);
 	let accountsError = $state<string | null>(null);
 	let accountId = $state('');
+	let accountsRequest = 0;
 	const enabledAccounts = $derived(accounts.filter((account) => account.enabled));
 
 	const trimmedQuery = $derived(query.trim());
@@ -123,6 +124,7 @@
 	}
 
 	async function openCreate() {
+		const request = ++accountsRequest;
 		creating = true;
 		createKey += 1;
 		createError = null;
@@ -131,13 +133,16 @@
 		accounts = [];
 		accountId = '';
 		try {
-			accounts = await client.contacts.accounts();
-			const enabled = accounts.filter((account) => account.enabled);
+			const result = await client.contacts.accounts();
+			if (request !== accountsRequest) return;
+			accounts = result;
+			const enabled = result.filter((account) => account.enabled);
 			accountId = enabled.length === 1 ? enabled[0]!.id : (enabled[0]?.id ?? '');
 		} catch (err) {
+			if (request !== accountsRequest) return;
 			accountsError = (err as Error).message;
 		} finally {
-			accountsLoaded = true;
+			if (request === accountsRequest) accountsLoaded = true;
 		}
 	}
 
@@ -353,12 +358,13 @@
 	bind:open={creating}
 	onOpenChange={(isOpen) => {
 		if (!isOpen) {
+			accountsRequest += 1;
 			creating = false;
 			createError = null;
 		}
 	}}
 >
-	<Dialog.Content class="sm:max-w-lg">
+	<Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>Add a contact</Dialog.Title>
 			<Dialog.Description>
@@ -401,9 +407,11 @@
 							{accounts.find((account) => account.id === accountId)?.username ?? 'Pick an account'}
 						</Select.Trigger>
 						<Select.Content>
-							{#each enabledAccounts as account (account.id)}
-								<Select.Item value={account.id} label={account.username} />
-							{/each}
+							<Select.Group>
+								{#each enabledAccounts as account (account.id)}
+									<Select.Item value={account.id} label={account.username} />
+								{/each}
+							</Select.Group>
 						</Select.Content>
 					</Select.Root>
 				</Field.Field>

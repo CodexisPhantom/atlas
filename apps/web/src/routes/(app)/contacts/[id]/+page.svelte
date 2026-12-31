@@ -10,7 +10,6 @@
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import ConfirmDialog from '#lib/components/confirm-dialog.svelte';
 	import ContactForm from '#lib/components/contact-form.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
@@ -19,7 +18,9 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import * as Field from '#lib/components/ui/field/index.js';
 	import * as Item from '#lib/components/ui/item/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { client } from '#lib/orpc.js';
 
@@ -36,8 +37,19 @@
 	let editBusy = $state(false);
 	let editError = $state<string | null>(null);
 	let deleting = $state(false);
-	const editCard = $derived(detail?.cards[0] ?? null);
+	let selectedEditCardId = $state<string | null>(null);
+	let selectedDeleteCardId = $state<string | null>(null);
+	const editCard = $derived(
+		detail?.cards.find((card) => card.id === selectedEditCardId) ?? detail?.cards[0] ?? null
+	);
+	const deleteCard = $derived(
+		detail?.cards.find((card) => card.id === selectedDeleteCardId) ?? detail?.cards[0] ?? null
+	);
 	const multipleCards = $derived((detail?.cards.length ?? 0) > 1);
+	const cardLabel = (card: Detail['cards'][number]) => {
+		const email = card.emails[0]?.value;
+		return `${card.displayName}${email ? `, ${email}` : ''}, ${card.addressBook}`;
+	};
 
 	const initials = (name: string) =>
 		name.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 2).toUpperCase() || '?';
@@ -98,9 +110,15 @@
 	}
 
 	function openEdit() {
+		selectedEditCardId = detail?.cards[0]?.id ?? null;
 		editKey += 1;
 		editError = null;
 		editing = true;
+	}
+
+	function openDelete() {
+		selectedDeleteCardId = detail?.cards[0]?.id ?? null;
+		deleting = true;
 	}
 
 	async function saveEdit(draft: {
@@ -129,11 +147,12 @@
 	}
 
 	async function deleteContact() {
-		if (!detail) return;
+		if (!deleteCard) return;
 		try {
-			await client.contacts.delete({ id: editCard?.id ?? detail.id });
+			await client.contacts.delete({ id: deleteCard.id });
+			deleting = false;
 			toast.success('Delete proposal sent to Approvals', {
-				description: 'Approve it there to remove the contact from your address book.'
+				description: 'Approve it there to remove the selected address book entry.'
 			});
 		} catch (err) {
 			toast.error((err as Error).message);
@@ -206,7 +225,7 @@
 						<Button variant="outline" size="sm" onclick={openEdit}>
 							<PencilSimpleIcon data-icon="inline-start" />Edit
 						</Button>
-						<Button variant="destructive" size="sm" onclick={() => (deleting = true)}>
+						<Button variant="destructive" size="sm" onclick={openDelete}>
 							<TrashIcon data-icon="inline-start" />Delete
 						</Button>
 					</div>
@@ -472,19 +491,43 @@
 		}
 	}}
 >
-	<Dialog.Content class="sm:max-w-lg">
+	<Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
 		<Dialog.Header>
 			<Dialog.Title>Edit contact</Dialog.Title>
 			<Dialog.Description>
 				The change goes to Approvals and updates your address book once you approve it.
 			</Dialog.Description>
 		</Dialog.Header>
-		{#if editCard}
+		{#if editCard && detail}
 			{#if multipleCards}
-				<p class="text-xs text-muted-foreground">
-					This person has several address book entries. This edits the first one; the others
-					stay as they are.
-				</p>
+				<Field.Field>
+					<Field.Label for="edit-card">Address book entry</Field.Label>
+					<Select.Root
+						type="single"
+						value={editCard.id}
+						onValueChange={(value) => {
+							if (!value) return;
+							selectedEditCardId = value;
+							editKey += 1;
+							editError = null;
+						}}
+					>
+						<Select.Trigger id="edit-card" class="w-full">
+							{cardLabel(editCard)}
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Group>
+								{#each detail.cards as card (card.id)}
+									<Select.Item value={card.id} label={cardLabel(card)} />
+								{/each}
+							</Select.Group>
+						</Select.Content>
+					</Select.Root>
+					<Field.Description>
+						This person has several address book entries. Only the selected entry changes; the
+						others stay as they are.
+					</Field.Description>
+				</Field.Field>
 			{/if}
 			{#key editKey}
 				<ContactForm
@@ -499,10 +542,56 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<ConfirmDialog
-	bind:open={deleting}
-	title="Delete this contact?"
-	description="The delete waits in Approvals. Once approved the address book entry is removed; mail history stays."
-	confirmLabel="Propose delete"
-	onconfirm={() => void deleteContact()}
-/>
+<Dialog.Root bind:open={deleting}>
+	<Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+		<Dialog.Header>
+			<Dialog.Title>Delete this contact?</Dialog.Title>
+			<Dialog.Description>
+				The delete waits in Approvals. Once approved the selected address book entry is
+				removed; mail history stays.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if deleteCard && detail}
+			{#if multipleCards}
+				<Alert.Root>
+					<WarningCircleIcon />
+					<Alert.Title>This person has several address book entries</Alert.Title>
+					<Alert.Description>
+						Only the selected entry is removed. The other entries stay in your address book.
+					</Alert.Description>
+				</Alert.Root>
+				<Field.Field>
+					<Field.Label for="delete-card">Address book entry to remove</Field.Label>
+					<Select.Root
+						type="single"
+						value={deleteCard.id}
+						onValueChange={(value) => {
+							if (value) selectedDeleteCardId = value;
+						}}
+					>
+						<Select.Trigger id="delete-card" class="w-full">
+							{cardLabel(deleteCard)}
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Group>
+								{#each detail.cards as card (card.id)}
+									<Select.Item value={card.id} label={cardLabel(card)} />
+								{/each}
+							</Select.Group>
+						</Select.Content>
+					</Select.Root>
+				</Field.Field>
+			{:else}
+				<p class="text-sm text-muted-foreground">
+					{cardLabel(deleteCard)} will be removed once you approve the proposal.
+				</p>
+			{/if}
+		{/if}
+		<Dialog.Footer>
+			<Button variant="outline" onclick={() => (deleting = false)}>Cancel</Button>
+			<Button variant="destructive" disabled={!deleteCard} onclick={() => void deleteContact()}>
+				Propose delete
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

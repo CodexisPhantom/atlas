@@ -35,31 +35,62 @@
 		(Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : []).map(String);
 	const snapshot = (value: unknown): ContactSnapshot | null =>
 		value && typeof value === 'object' && !Array.isArray(value) ? (value as ContactSnapshot) : null;
-	const fieldList = (fields: ContactField[] | undefined) =>
-		(fields ?? [])
-			.map((field) => (field.type ? `${field.value} (${field.type})` : String(field.value ?? '')))
-			.filter(Boolean)
-			.join(', ') || 'none';
-	const contactLines = (contact: ContactSnapshot) =>
-		[
-			['Name', contact.displayName ?? 'none'],
-			...(contact.firstName ? [['First name', contact.firstName] as const] : []),
-			...(contact.lastName ? [['Last name', contact.lastName] as const] : []),
-			['Emails', fieldList(contact.emails)],
-			['Phones', fieldList(contact.phones)],
-			['Organization', contact.organization ?? 'none'],
-			...(contact.notes ? [['Notes', contact.notes] as const] : [])
-		];
-	const contactDiff = (before: ContactSnapshot, after: ContactSnapshot) =>
-		[
-			['Name', before.displayName ?? 'none', after.displayName ?? 'none'],
-			['First name', before.firstName ?? 'none', after.firstName ?? 'none'],
-			['Last name', before.lastName ?? 'none', after.lastName ?? 'none'],
-			['Emails', fieldList(before.emails), fieldList(after.emails)],
-			['Phones', fieldList(before.phones), fieldList(after.phones)],
-			['Organization', before.organization ?? 'none', after.organization ?? 'none'],
-			['Notes', before.notes ?? 'none', after.notes ?? 'none']
-		].filter(([, oldValue, newValue]) => oldValue !== newValue);
+	const textOf = (value: unknown) =>
+		typeof value === 'string' ? value : value == null ? '' : String(value);
+	const fieldList = (fields: unknown) => {
+		const items = Array.isArray(fields)
+			? fields
+			: typeof fields === 'string' && fields
+				? [fields]
+				: [];
+		return (
+			items
+				.map((field) => {
+					if (typeof field === 'string') return field.trim();
+					if (!field || typeof field !== 'object') return '';
+					const value = (field as ContactField).value;
+					const type = (field as ContactField).type;
+					if (typeof value !== 'string' || !value.trim()) return '';
+					return typeof type === 'string' && type.trim() ? `${value} (${type})` : value;
+				})
+				.filter(Boolean)
+				.join(', ') || 'none'
+		);
+	};
+	const contactLines = (contact: ContactSnapshot): [string, string][] => [
+		['Name', textOf(contact.displayName) || 'none'],
+		...(typeof contact.firstName === 'string' && contact.firstName
+			? ([['First name', contact.firstName]] as [string, string][])
+			: []),
+		...(typeof contact.lastName === 'string' && contact.lastName
+			? ([['Last name', contact.lastName]] as [string, string][])
+			: []),
+		['Emails', fieldList(contact.emails)],
+		['Phones', fieldList(contact.phones)],
+		['Organization', textOf(contact.organization) || 'none'],
+		...(typeof contact.notes === 'string' && contact.notes
+			? ([['Notes', contact.notes]] as [string, string][])
+			: [])
+	];
+	const contactDiff = (
+		before: ContactSnapshot,
+		after: ContactSnapshot
+	): [string, string, string][] =>
+		(
+			[
+				['Name', textOf(before.displayName) || 'none', textOf(after.displayName) || 'none'],
+				['First name', textOf(before.firstName) || 'none', textOf(after.firstName) || 'none'],
+				['Last name', textOf(before.lastName) || 'none', textOf(after.lastName) || 'none'],
+				['Emails', fieldList(before.emails), fieldList(after.emails)],
+				['Phones', fieldList(before.phones), fieldList(after.phones)],
+				[
+					'Organization',
+					textOf(before.organization) || 'none',
+					textOf(after.organization) || 'none'
+				],
+				['Notes', textOf(before.notes) || 'none', textOf(after.notes) || 'none']
+			] as [string, string, string][]
+		).filter(([, oldValue, newValue]) => oldValue !== newValue);
 
 	const queryClient = useQueryClient();
 	const listKey = orpc.approvals.list.queryKey();
@@ -258,29 +289,58 @@
 				{#if before && !after}
 					<p class="text-xs text-muted-foreground">Removes the address book entry.</p>
 					<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-						{#each contactLines(before) as [label, value]}
+						{#each contactLines(before) as [label, value] (label)}
 							<dt class="text-muted-foreground">{label}</dt>
-							<dd class="break-all">{value}</dd>
+							<dd class={label === 'Notes' ? 'wrap-break-word whitespace-pre-wrap' : 'break-all'}>{value}</dd>
 						{/each}
 					</dl>
 				{:else if !before && after}
 					<p class="text-xs text-muted-foreground">New contact.</p>
 					<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-						{#each contactLines(after) as [label, value]}
+						{#each contactLines(after) as [label, value] (label)}
 							<dt class="text-muted-foreground">{label}</dt>
-							<dd class="break-all">{value}</dd>
+							<dd class={label === 'Notes' ? 'wrap-break-word whitespace-pre-wrap' : 'break-all'}>{value}</dd>
 						{/each}
 					</dl>
 				{:else if before && after}
-					<div class="flex flex-col gap-2 text-sm">
-						{#each contactDiff(before, after) as [label, oldValue, newValue]}
-							<div class="rounded-lg border bg-muted/40 px-3 py-2">
-								<span class="text-xs text-muted-foreground">{label}</span>
-								<p class="break-all text-muted-foreground line-through">{oldValue}</p>
-								<p class="break-all font-medium">{newValue}</p>
-							</div>
-						{/each}
-					</div>
+					{@const changes = contactDiff(before, after)}
+					{#if changes.length}
+						<div class="flex flex-col gap-3 text-sm">
+							{#each changes as [label, oldValue, newValue] (label)}
+								<div class="rounded-lg border bg-muted/40 px-3 py-2">
+									<span class="text-xs text-muted-foreground">{label}</span>
+									<dl class="mt-1 flex flex-col gap-1">
+										<div class="flex flex-col gap-0.5">
+											<dt class="text-xs text-muted-foreground">Before</dt>
+											<dd
+												class={label === 'Notes'
+													? 'wrap-break-word whitespace-pre-wrap text-muted-foreground'
+													: 'break-all text-muted-foreground'}
+											>
+												<del>{oldValue}</del>
+											</dd>
+										</div>
+										<div class="flex flex-col gap-0.5">
+											<dt class="text-xs text-muted-foreground">After</dt>
+											<dd
+												class={label === 'Notes'
+													? 'wrap-break-word whitespace-pre-wrap font-medium'
+													: 'break-all font-medium'}
+											>
+												<ins class="no-underline">{newValue}</ins>
+											</dd>
+										</div>
+									</dl>
+								</div>
+							{/each}
+						</div>
+					{:else if proposal.preview}
+						<p class="whitespace-pre-wrap rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+							{proposal.preview}
+						</p>
+					{:else}
+						<p class="text-xs text-muted-foreground">No changes in this proposal.</p>
+					{/if}
 				{:else if proposal.preview}
 					<p class="whitespace-pre-wrap rounded-lg border bg-muted/40 px-3 py-2 text-sm">{proposal.preview}</p>
 				{/if}
