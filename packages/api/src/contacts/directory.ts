@@ -196,8 +196,31 @@ function toListItem(person: DirectoryPerson, matches: PossibleMatches): ContactL
     lastInteractionAt: person.lastInteractionAt,
     possibleMatches: matches.items,
     possibleMatchCount: matches.total,
-    cardIds: person.cards.map((card) => card.id).toSorted(),
+    cardIds: person.cards.map((card) => card.id),
   };
+}
+
+/** One merged contact by its person id, without threads, events or notes. */
+export async function findContactSummary(
+  db: Database,
+  userId: string,
+  id: string,
+): Promise<ContactListItem | null> {
+  const people = await loadPeople(db, userId);
+  const person = people.find((candidate) => candidate.id === id);
+  return person ? toListItem(person, EMPTY_MATCHES) : null;
+}
+
+/** Every merged contact matching a search query, for exact name resolution. */
+export async function listMatchingContacts(
+  db: Database,
+  userId: string,
+  query: string,
+): Promise<ContactListItem[]> {
+  const people = await loadPeople(db, userId);
+  const trimmed = query.trim();
+  const filtered = trimmed ? people.filter((person) => matchesQuery(person, trimmed)) : people;
+  return filtered.map((person) => toListItem(person, EMPTY_MATCHES));
 }
 
 /** Searches the merged address-book and mail list, one entry per person. */
@@ -316,21 +339,19 @@ export async function getContact(db: Database, userId: string, id: string): Prom
   const people = await loadPeople(db, userId);
   const person = people.find((candidate) => candidate.id === id);
   if (!person) throw new ContactNotFoundError();
-  const cardIds = person.cards.map((card) => card.id).toSorted();
-  const cards: ContactCardSummary[] = person.cards
-    .map((card) => ({
-      id: card.id,
-      accountId: card.accountId,
-      addressBook: card.addressBook,
-      displayName: cardDisplayName(card),
-      firstName: card.firstName,
-      lastName: card.lastName,
-      organization: card.organization,
-      emails: card.emails,
-      phones: card.phones,
-      notes: card.notes,
-    }))
-    .toSorted((a, b) => a.id.localeCompare(b.id));
+  const cardIds = person.cards.map((card) => card.id);
+  const cards: ContactCardSummary[] = person.cards.map((card) => ({
+    id: card.id,
+    accountId: card.accountId,
+    addressBook: card.addressBook,
+    displayName: cardDisplayName(card),
+    firstName: card.firstName,
+    lastName: card.lastName,
+    organization: card.organization,
+    emails: card.emails,
+    phones: card.phones,
+    notes: card.notes,
+  }));
   const [threadPage, events, linkedNotes] = await Promise.all([
     contactThreads(db, userId, person.matchEmails),
     contactEvents(db, userId, person.matchEmails),

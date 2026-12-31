@@ -747,7 +747,7 @@ describe("linked notes on surfaces", () => {
       contactId: nonAnchor,
     });
     const cluster = await getContact(db, "u1", `card-${anchor}`);
-    expect(cluster.cardIds).toEqual([firstId, secondId].sort());
+    expect(cluster.cardIds.toSorted()).toEqual([firstId, secondId].sort());
     expect(cluster.linkedNotes).toEqual([clusterNote]);
 
     await seedMail(db, "u1", "Mail only", ["body"]);

@@ -1,8 +1,9 @@
 import type { Database } from "@atlas/db";
-import { contacts } from "@atlas/db/schema/contacts";
+import { cardAddressBooks, contacts } from "@atlas/db/schema/contacts";
 import { call } from "@orpc/server";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { mockAudit } from "evlog";
 
 import { createCardAccount } from "../contacts/accounts";
 import type { Context } from "../context";
@@ -117,7 +118,7 @@ describe("contact management proposals", () => {
       encryptionKey: key,
       client: { ip: "127.0.0.1" },
     } as unknown as Context;
-    return { local, localContext, card: card! };
+    return { local, localContext, account, card: card! };
   }
 
   test("create, edit and delete each file a pending proposal without writing yet", async () => {
@@ -200,16 +201,115 @@ describe("contact management proposals", () => {
   });
 
   test("another user cannot propose a change to a foreign contact", async () => {
-    const { localContext } = await setup();
+    const { localContext, card } = await setup();
     const foreign = {
       ...localContext,
       session: { user: { id: "u2" } },
     } as unknown as Context;
-    const result = await call(
-      contactsRouter.delete,
-      { id: "card-missing" },
-      { context: foreign, path: ["contacts", "delete"] },
+    const attempts = [
+      () =>
+        call(
+          contactsRouter.delete,
+          { id: card.id },
+          { context: foreign, path: ["contacts", "delete"] },
+        ),
+      () =>
+        call(
+          contactsRouter.edit,
+          { id: card.id, contact: { organization: "Stolen" } },
+          { context: foreign, path: ["contacts", "edit"] },
+        ),
+    ];
+    for (const attempt of attempts) {
+      const captured = mockAudit();
+      try {
+        const result = await attempt().catch((error: unknown) => error);
+        expect(result).toMatchObject({ code: "NOT_FOUND" });
+        captured.assertAudit({
+          action: "atlas.AUTH_DENIED",
+          outcome: "denied",
+          actor: { type: "user", id: "u2" },
+          target: { id: card.id, kind: "contact" },
+        });
+      } finally {
+        captured.restore();
+      }
+    }
+  });
+
+  test("validates the address book against the account's synced books", async () => {
+    const { local, localContext, account } = await setup();
+    const missing = await call(
+      contactsRouter.create,
+      {
+        displayName: "Marie Dupont",
+        emails: ["marie@example.com"],
+        accountId: account.id,
+        addressBook: "/books/missing/",
+      },
+      { context: localContext, path: ["contacts", "create"] },
     ).catch((error: unknown) => error);
-    expect(result).toMatchObject({ code: "NOT_FOUND" });
+    expect(missing).toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("Address book not found"),
+    });
+
+    await local.insert(cardAddressBooks).values({
+      accountId: account.id,
+      href: "/books/1/",
+      name: "Contacts",
+      syncToken: "token-1",
+    });
+    const created = await call(
+      contactsRouter.create,
+      {
+        displayName: "Marie Dupont",
+        emails: ["marie@example.com"],
+        accountId: account.id,
+        addressBook: "/books/1/",
+      },
+      { context: localContext, path: ["contacts", "create"] },
+    );
+    expect(created).toMatchObject({ payload: { addressBook: "/books/1/" } });
+  });
+
+  test("rejects invalid email and phone types and keeps distinct types for the same value", async () => {
+    const { localContext } = await setup();
+    const invalid = await call(
+      contactsRouter.create,
+      {
+        displayName: "Bad Type",
+        emails: [{ value: "bad@example.com", type: "work phone" }],
+      },
+      { context: localContext, path: ["contacts", "create"] },
+    ).catch((error: unknown) => error);
+    expect(invalid).toMatchObject({ code: "BAD_REQUEST" });
+    const created = await call(
+      contactsRouter.create,
+      {
+        displayName: "Typed Person",
+        emails: [
+          { value: "typed@example.com", type: "work" },
+          { value: "typed@example.com", type: "home" },
+        ],
+        phones: [
+          { value: "+41 79 555 01 01", type: "cell" },
+          { value: "+41 79 555 01 01", type: "work" },
+        ],
+      },
+      { context: localContext, path: ["contacts", "create"] },
+    );
+    expect(created.payload).toMatchObject({
+      after: {
+        emails: [
+          { value: "typed@example.com", type: "work" },
+          { value: "typed@example.com", type: "home" },
+        ],
+        phones: [
+          { value: "+41 79 555 01 01", type: "cell" },
+          { value: "+41 79 555 01 01", type: "work" },
+        ],
+      },
+    });
   });
 });

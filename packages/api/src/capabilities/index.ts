@@ -39,6 +39,8 @@ export function createCapabilityRegistry(options: CapabilityOptions) {
       db: options.db,
       encryptionKey: options.encryptionKey,
       open: options.cardOpen,
+      mailPrivacy: options.mailPrivacy,
+      vault: options.vault,
     }),
   );
   return registry;

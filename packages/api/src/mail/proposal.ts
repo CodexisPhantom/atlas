@@ -76,6 +76,9 @@ async function resolveRecipients(
         resolved.push(contact.email);
         continue;
       }
+      return {
+        error: `No contact matches "${entry.trim()}". Ask the user for the email address.`,
+      };
     }
     resolved.push(entry);
   }
