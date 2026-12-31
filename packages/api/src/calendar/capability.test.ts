@@ -1,4 +1,5 @@
 import type { Database } from "@atlas/db";
+import { user } from "@atlas/db/schema/auth";
 import { calCalendars, calEvents } from "@atlas/db/schema/calendar";
 import type { StreamEvent } from "@atlas/ai";
 import { Vault } from "@atlas/privacy";
@@ -73,16 +74,20 @@ beforeAll(async () => {
     recurring: false,
   });
 
+  tools = toolsFor("Europe/Zurich");
+});
+
+function toolsFor(timeZone: string, id = userId): Record<string, Tool> {
   const registry = createCapabilityRegistry({ db, encryptionKey: key, vault });
   const list = createChatTools({
     db,
-    userId,
+    userId: id,
     sessionId: "s1",
     registry,
-    timeZone: "Europe/Zurich",
+    timeZone,
   });
-  tools = Object.fromEntries(list.map((tool) => [tool.definition.name, tool]));
-});
+  return Object.fromEntries(list.map((tool) => [tool.definition.name, tool]));
+}
 
 describe("calendar chat tool", () => {
   test("is registered and reads a period from the mirror without provider calls", async () => {
@@ -308,5 +313,295 @@ describe("calendar conflict tool", () => {
     expect(result.conflicts[0]!.summary).toContain("<PHONE_");
     expect(serialized).not.toContain("+41 79 123 45 67");
     expect(tools.check_conflicts!.restoreText!(serialized)).toContain("+41 79 123 45 67");
+  });
+
+  test("masks location and calendar name with the chat vault", async () => {
+    const [privateCalendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId,
+        href: "https://sync.infomaniak.com/calendars/AB12345/private/",
+        name: "Cabinet +41 79 123 45 67",
+        color: "#2E7D32FF",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const eventId = crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id: eventId,
+      accountId,
+      calendarId: privateCalendar!.id,
+      externalId: eventId,
+      uid: eventId,
+      resourceHref: "https://example.test/private.ics",
+      summary: "Revue",
+      location: "Rue +41 79 123 45 67",
+      status: "TENTATIVE",
+      start: new Date("2030-06-11T09:00:00Z"),
+      end: new Date("2030-06-11T10:00:00Z"),
+      allDay: false,
+      recurring: false,
+    });
+    const result = (await tools.check_conflicts!.run(
+      { start: "2030-06-11T09:30:00Z", end: "2030-06-11T10:30:00Z" },
+      { id: "call-conflict-mask-location", name: "check_conflicts", arguments: {} },
+    )) as {
+      conflicts: {
+        location: string;
+        status: string;
+        calendar: { name: string; color: string | null };
+      }[];
+    };
+    const serialized = JSON.stringify(result);
+    expect(result.conflicts[0]!.location).toContain("<PHONE_");
+    expect(result.conflicts[0]!.calendar.name).toContain("<PHONE_");
+    expect(result.conflicts[0]!.status).toBe("TENTATIVE");
+    expect(result.conflicts[0]!.calendar.color).toBe("#2E7D32FF");
+    expect(serialized).not.toContain("+41 79 123 45 67");
+    const restored = tools.check_conflicts!.restoreText!(serialized);
+    expect(restored).toContain("Rue +41 79 123 45 67");
+    expect(restored).toContain("Cabinet +41 79 123 45 67");
+  });
+
+  test("sanitizes status and calendar color from CalDAV", async () => {
+    const [badCalendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId,
+        href: "https://sync.infomaniak.com/calendars/AB12345/bad-color/",
+        name: "Bad color",
+        color: "url(javascript:alert(1))",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const invalidStatusId = crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id: invalidStatusId,
+      accountId,
+      calendarId: badCalendar!.id,
+      externalId: invalidStatusId,
+      uid: invalidStatusId,
+      resourceHref: "https://example.test/bad-status.ics",
+      summary: "Statut invalide",
+      status: "INVENTED; <script>",
+      start: new Date("2030-06-12T09:00:00Z"),
+      end: new Date("2030-06-12T10:00:00Z"),
+      allDay: false,
+      recurring: false,
+    });
+    const result = (await tools.check_conflicts!.run(
+      { start: "2030-06-12T09:30:00Z", end: "2030-06-12T10:30:00Z" },
+      { id: "call-conflict-sanitize", name: "check_conflicts", arguments: {} },
+    )) as {
+      conflicts: { status: string | null; calendar: { color: string | null } }[];
+    };
+    expect(result.conflicts[0]!.status).toBeNull();
+    expect(result.conflicts[0]!.calendar.color).toBeNull();
+    expect(JSON.stringify(result)).not.toContain("<script>");
+  });
+
+  test("interprets date-only bounds in the caller's time zone", async () => {
+    const early = crypto.randomUUID();
+    const later = crypto.randomUUID();
+    await db.insert(calEvents).values([
+      {
+        id: early,
+        accountId,
+        calendarId,
+        externalId: early,
+        uid: early,
+        resourceHref: "https://example.test/early.ics",
+        summary: "Early",
+        status: "CONFIRMED",
+        start: new Date("2031-05-15T01:00:00Z"),
+        end: new Date("2031-05-15T02:00:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+      {
+        id: later,
+        accountId,
+        calendarId,
+        externalId: later,
+        uid: later,
+        resourceHref: "https://example.test/later.ics",
+        summary: "Later",
+        status: "CONFIRMED",
+        start: new Date("2031-05-15T05:00:00Z"),
+        end: new Date("2031-05-15T06:00:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+    ]);
+
+    const zurich = (await tools.check_conflicts!.run(
+      { start: "2031-05-15", end: "2031-05-16" },
+      { id: "call-conflict-zurich", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: { id: string }[] };
+    expect(zurich.conflicts.map((event) => event.id).sort()).toEqual([early, later].sort());
+
+    const newYorkTools = toolsFor("America/New_York");
+    const newYork = (await newYorkTools.check_conflicts!.run(
+      { start: "2031-05-15", end: "2031-05-16" },
+      { id: "call-conflict-ny", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: { id: string }[] };
+    expect(newYork.conflicts.map((event) => event.id)).toEqual([later]);
+  });
+
+  test("keeps another user's events out of the conflict list", async () => {
+    await db.insert(user).values({ id: "u2", name: "Bob", email: "u2@test.dev" });
+    const otherAccount = await createCalendarAccount(db, key, {
+      userId: "u2",
+      provider: "infomaniak",
+      email: "bob@ik.me",
+      username: "CD67890",
+      password: "password",
+    });
+    const [otherCalendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: otherAccount.id,
+        href: "https://sync.infomaniak.com/calendars/CD67890/primary/",
+        name: "Travail",
+        color: "#1565C0FF",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const foreign = crypto.randomUUID();
+    const own = crypto.randomUUID();
+    await db.insert(calEvents).values([
+      {
+        id: foreign,
+        accountId: otherAccount.id,
+        calendarId: otherCalendar!.id,
+        externalId: foreign,
+        uid: foreign,
+        resourceHref: "https://example.test/foreign.ics",
+        summary: "Chez Bob",
+        status: "CONFIRMED",
+        start: new Date("2031-07-10T09:00:00Z"),
+        end: new Date("2031-07-10T10:00:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+      {
+        id: own,
+        accountId,
+        calendarId,
+        externalId: own,
+        uid: own,
+        resourceHref: "https://example.test/own.ics",
+        summary: "Chez Ada",
+        status: "CONFIRMED",
+        start: new Date("2031-07-10T09:00:00Z"),
+        end: new Date("2031-07-10T10:00:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+    ]);
+
+    const ownResult = (await tools.check_conflicts!.run(
+      { start: "2031-07-10T09:30:00Z", end: "2031-07-10T10:30:00Z" },
+      { id: "call-conflict-isolation", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: { id: string }[] };
+    expect(ownResult.conflicts.map((event) => event.id)).toEqual([own]);
+
+    const otherResult = (await toolsFor("Europe/Zurich", "u2").check_conflicts!.run(
+      { start: "2031-07-10T09:30:00Z", end: "2031-07-10T10:30:00Z" },
+      { id: "call-conflict-other-isolation", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: { id: string }[] };
+    expect(otherResult.conflicts.map((event) => event.id)).toEqual([foreign]);
+  });
+
+  test("sets truncated when more conflicts overlap than the tool returns", async () => {
+    const rows = Array.from({ length: 101 }, (_, index) => {
+      const id = crypto.randomUUID();
+      const start = new Date("2031-08-10T09:00:00Z");
+      return {
+        id,
+        accountId,
+        calendarId,
+        externalId: id,
+        uid: id,
+        resourceHref: `https://example.test/truncated-${index}.ics`,
+        summary: `Conflit ${index}`,
+        status: "CONFIRMED",
+        start,
+        end: new Date(start.getTime() + 60_000),
+        allDay: false,
+        recurring: false,
+      };
+    });
+    await db.insert(calEvents).values(rows);
+    const result = (await tools.check_conflicts!.run(
+      { start: "2031-08-10T08:30:00Z", end: "2031-08-10T10:30:00Z" },
+      { id: "call-conflict-truncated", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: unknown[]; truncated: boolean };
+    expect(result.truncated).toBe(true);
+    expect(result.conflicts).toHaveLength(100);
+  });
+
+  test("states the mirror window and warns for periods outside it", async () => {
+    expect(tools.check_conflicts!.definition.description).toContain("30 days before now");
+    expect(tools.check_conflicts!.definition.description).toContain("365 days after now");
+    expect(tools.check_conflicts!.definition.description).toContain("warning");
+
+    const outside = (await tools.check_conflicts!.run(
+      { start: "2099-01-10T09:00:00Z", end: "2099-01-10T10:00:00Z" },
+      { id: "call-conflict-warning", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: unknown[]; warning?: string };
+    expect(outside.warning).toContain("outside the mirrored window");
+
+    const now = Date.now();
+    const inside = (await tools.check_conflicts!.run(
+      {
+        start: new Date(now - 24 * 60 * 60 * 1000).toISOString(),
+        end: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+      },
+      { id: "call-conflict-inside", name: "check_conflicts", arguments: {} },
+    )) as { conflicts: unknown[]; warning?: string };
+    expect(inside.warning).toBeUndefined();
+  });
+
+  test("runs check_conflicts through the chat tool loop", async () => {
+    let turn = 0;
+    const seen: string[] = [];
+    const events: ChatEvent[] = [];
+    for await (const event of runToolLoop({
+      history: [{ role: "user", content: "Am I free at 14:30?" }],
+      streamChat: async function* (messages) {
+        seen.push(JSON.stringify(messages));
+        if (turn++ === 0) {
+          yield {
+            type: "tool_call",
+            call: {
+              id: "call-conflict-loop",
+              name: "check_conflicts",
+              arguments: { start: "2026-11-12T14:30:00Z", end: "2026-11-12T15:30:00Z" },
+            },
+          } satisfies StreamEvent;
+          return;
+        }
+        const tool = messages.find((message) => message.role === "tool");
+        const result = JSON.parse(typeof tool?.content === "string" ? tool.content : "{}") as {
+          conflicts?: { summary: string }[];
+        };
+        const summaries = (result.conflicts ?? []).map((item) => item.summary).join(", ");
+        yield { type: "text", delta: `Conflicts: ${summaries}.` } satisfies StreamEvent;
+      },
+      tools: Object.values(tools),
+      saveAssistant: async () => {},
+    })) {
+      events.push(event);
+    }
+    const toolEvent = events.find((event) => event.type === "tool_call");
+    expect(toolEvent).toBeDefined();
+    if (!toolEvent || toolEvent.type !== "tool_call") throw new Error("expected a tool call");
+    expect(toolEvent.result).toMatchObject({
+      conflicts: [{ summary: "Déjeuner avec Marie" }],
+      truncated: false,
+    });
+    expect(events.at(-1)).toEqual({ type: "text", delta: "Conflicts: Déjeuner avec Marie." });
+    expect(seen).toHaveLength(2);
   });
 });

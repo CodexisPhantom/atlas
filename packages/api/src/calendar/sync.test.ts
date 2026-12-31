@@ -107,6 +107,7 @@ describe("calendar mirror sync against hand-written Infomaniak fixtures", () => 
       location: "Genève",
       status: "CONFIRMED",
       allDay: false,
+      transparent: false,
       recurring: false,
       organizer: { email: "marie@example.ch", name: "Marie Dupont" },
     });
@@ -140,7 +141,8 @@ describe("calendar mirror sync against hand-written Infomaniak fixtures", () => 
     expect(offsite.start).toEqual(new Date("2026-11-11T00:00:00Z"));
     expect(offsite.end).toEqual(new Date("2026-11-13T00:00:00Z"));
     expect(events.some((event) => event.uid === "old-event@example.ch")).toBe(false);
-    expect(events.some((event) => event.uid === "team-standup@example.ch")).toBe(true);
+    const standup = events.find((event) => event.uid === "team-standup@example.ch")!;
+    expect(standup.transparent).toBe(true);
 
     const attendees = await attendeesOf(account.id);
     const lunchAttendees = attendees.filter((attendee) => attendee.eventId === lunch.id);

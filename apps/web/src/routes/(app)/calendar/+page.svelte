@@ -30,6 +30,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
+	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { client } from '#lib/orpc.js';
 
 	type EventItem = Awaited<ReturnType<typeof client.calendar.events>>['events'][number];
@@ -70,7 +71,6 @@
 	const rangeKey = $derived(`${range.startDate}|${range.endDate}|${range.timeZone}`);
 	const title = $derived(periodLabel(range, mode));
 	const groups = $derived(groupByDay(events, range));
-	const conflictIds = $derived(conflictingEventIds(events, timeZone));
 	const current = $derived(loadedKey === rangeKey);
 	const showSkeleton = $derived(!current && error === null);
 
@@ -234,6 +234,7 @@
 		<div class="flex flex-col gap-6">
 			{#each groups as group (group.key)}
 				{@const dayId = `day-${group.key}`}
+				{@const dayConflictIds = conflictingEventIds(group.events, timeZone)}
 				<section class="grid gap-3 sm:grid-cols-[5rem_1fr] sm:gap-5" aria-labelledby={dayId}>
 					<div class="flex items-baseline gap-2 sm:flex-col sm:gap-0">
 						<time
@@ -276,8 +277,13 @@
 									<Item.Title class="w-full justify-between gap-2">
 										<span class="min-w-0 truncate">{event.summary || '(no title)'}</span>
 										<span class="flex shrink-0 items-center gap-1">
-											{#if conflictIds.has(event.id)}
-												<Badge variant="destructive" title="Overlaps another event">Conflict</Badge>
+											{#if dayConflictIds.has(event.id)}
+												<Tooltip.Root>
+													<Tooltip.Trigger>
+														<Badge variant="destructive">Conflict</Badge>
+													</Tooltip.Trigger>
+													<Tooltip.Content>Overlaps another event</Tooltip.Content>
+												</Tooltip.Root>
 											{/if}
 											{#if event.recurring}
 												<Badge variant="outline">Repeats</Badge>
@@ -320,7 +326,8 @@
 			{/each}
 			{#if truncated}
 				<p class="text-xs text-muted-foreground">
-					Showing the first {events.length} events. Narrow the period to see the rest.
+					Showing the first {events.length} events. Conflicts cover only the events shown.
+					Narrow the period to see the rest.
 				</p>
 			{/if}
 		</div>

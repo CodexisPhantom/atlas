@@ -50,6 +50,8 @@ export type CalDavEvent = {
   start: string;
   end: string;
   allDay: boolean;
+  /** True when the event has TRANSP:TRANSPARENT (free). */
+  transparent: boolean;
   recurring: boolean;
   organizer?: CalDavOrganizer;
   attendees: CalDavAttendee[];
@@ -319,11 +321,13 @@ function attendeeOf(prop: ICAL.Property): CalDavAttendee {
 
 function eventFields(source: ICAL.Event) {
   const component = source.component;
+  const transp = textOrUndefined(component.getFirstPropertyValue("transp"));
   return {
     summary: textOrUndefined(source.summary),
     description: textOrUndefined(source.description),
     location: textOrUndefined(source.location),
     status: textOrUndefined(component.getFirstPropertyValue("status")),
+    transparent: transp?.toUpperCase() === "TRANSPARENT",
     organizer: organizerOf(component),
     attendees: source.attendees.map(attendeeOf).filter((a) => Object.keys(a).length > 0),
   };
@@ -355,6 +359,7 @@ function toCalDavEvent(source: ICAL.Event, timing: EventTiming): CalDavEvent {
     start: start.toISOString(),
     end: end.toISOString(),
     allDay: timing.startTime.isDate,
+    transparent: fields.transparent,
     recurring: timing.recurring,
     ...(fields.organizer ? { organizer: fields.organizer } : {}),
     attendees: fields.attendees,
@@ -621,6 +626,7 @@ function createdEventFromInput(
     start: start.toISOString(),
     end: end.toISOString(),
     allDay: Boolean(input.allDay),
+    transparent: false,
     recurring: false,
     attendees,
   };

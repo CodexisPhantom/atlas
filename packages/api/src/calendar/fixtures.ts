@@ -187,6 +187,7 @@ export const caldavFixtures: Record<CalProvider, CalDavFixture> = {
               "SUMMARY:Point équipe",
               "LOCATION:Visioconférence",
               "STATUS:CONFIRMED",
+              "TRANSP:TRANSPARENT",
               "ORGANIZER;CN=Lead:mailto:lead@example.ch",
               "ATTENDEE;CN=Ada;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:ada@example.ch",
               "END:VEVENT",

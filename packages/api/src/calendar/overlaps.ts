@@ -5,6 +5,15 @@ export type OverlapEvent = Pick<CalendarDayEvent, "id" | "start" | "end" | "allD
 
 type TimedInterval = { start: number; end: number };
 
+type PreparedEvent = {
+  id: string;
+  allDay: boolean;
+  startMs: number;
+  endMs: number;
+  first: string;
+  last: string;
+};
+
 function timedOverlap(a: TimedInterval, b: TimedInterval): boolean {
   const aPoint = a.end <= a.start;
   const bPoint = b.end <= b.start;
@@ -14,16 +23,11 @@ function timedOverlap(a: TimedInterval, b: TimedInterval): boolean {
   return a.start < b.end && b.start < a.end;
 }
 
-function eventsOverlap(a: OverlapEvent, b: OverlapEvent, timeZone: string): boolean {
+function eventsOverlap(a: PreparedEvent, b: PreparedEvent): boolean {
   if (!a.allDay && !b.allDay) {
-    return timedOverlap(
-      { start: new Date(a.start).getTime(), end: new Date(a.end).getTime() },
-      { start: new Date(b.start).getTime(), end: new Date(b.end).getTime() },
-    );
+    return timedOverlap({ start: a.startMs, end: a.endMs }, { start: b.startMs, end: b.endMs });
   }
-  const aDays = eventDayRange(a, timeZone);
-  const bDays = eventDayRange(b, timeZone);
-  return aDays.first <= bDays.last && bDays.first <= aDays.last;
+  return a.first <= b.last && b.first <= a.last;
 }
 
 /**
@@ -37,12 +41,23 @@ export function conflictingEventIds(
   timeZone?: string,
 ): Set<string> {
   const zone = resolveTimeZone(timeZone);
+  const prepared: PreparedEvent[] = events.map((event) => {
+    const { first, last } = eventDayRange(event, zone);
+    return {
+      id: event.id,
+      allDay: event.allDay,
+      startMs: new Date(event.start).getTime(),
+      endMs: new Date(event.end).getTime(),
+      first,
+      last,
+    };
+  });
   const ids = new Set<string>();
-  for (let i = 0; i < events.length; i++) {
-    for (let j = i + 1; j < events.length; j++) {
-      const a = events[i]!;
-      const b = events[j]!;
-      if (eventsOverlap(a, b, zone)) {
+  for (let i = 0; i < prepared.length; i++) {
+    for (let j = i + 1; j < prepared.length; j++) {
+      const a = prepared[i]!;
+      const b = prepared[j]!;
+      if (eventsOverlap(a, b)) {
         ids.add(a.id);
         ids.add(b.id);
       }
