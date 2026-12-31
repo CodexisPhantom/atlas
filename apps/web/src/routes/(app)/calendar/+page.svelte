@@ -14,6 +14,7 @@
 		periodRange,
 		type CalendarMode
 	} from '@atlas/api/calendar/day';
+	import { conflictingEventIds } from '@atlas/api/calendar/overlaps';
 	import {
 		addDaysToKey,
 		addMonthsToKey,
@@ -69,6 +70,7 @@
 	const rangeKey = $derived(`${range.startDate}|${range.endDate}|${range.timeZone}`);
 	const title = $derived(periodLabel(range, mode));
 	const groups = $derived(groupByDay(events, range));
+	const conflictIds = $derived(conflictingEventIds(events, timeZone));
 	const current = $derived(loadedKey === rangeKey);
 	const showSkeleton = $derived(!current && error === null);
 
@@ -147,7 +149,7 @@
 		<div class="flex flex-col gap-1">
 			<h1 class="font-heading text-2xl font-medium">Calendar</h1>
 			<p class="text-sm text-muted-foreground">
-				Events from your synced calendars, grouped by day.
+				Events from your synced calendars, grouped by day, with overlapping events marked.
 			</p>
 		</div>
 		<Button
@@ -273,9 +275,14 @@
 								<Item.Content class="min-w-0">
 									<Item.Title class="w-full justify-between gap-2">
 										<span class="min-w-0 truncate">{event.summary || '(no title)'}</span>
-										{#if event.recurring}
-											<Badge variant="outline">Repeats</Badge>
-										{/if}
+										<span class="flex shrink-0 items-center gap-1">
+											{#if conflictIds.has(event.id)}
+												<Badge variant="destructive" title="Overlaps another event">Conflict</Badge>
+											{/if}
+											{#if event.recurring}
+												<Badge variant="outline">Repeats</Badge>
+											{/if}
+										</span>
 									</Item.Title>
 									{#if event.location || tentative}
 										<Item.Description class="flex flex-wrap items-center gap-x-2 gap-y-1">
