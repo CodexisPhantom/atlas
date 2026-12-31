@@ -3,15 +3,21 @@
 	import ArrowLeftIcon from 'phosphor-svelte/lib/ArrowLeft';
 	import CalendarBlankIcon from 'phosphor-svelte/lib/CalendarBlank';
 	import NotePencilIcon from 'phosphor-svelte/lib/NotePencil';
+	import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimple';
+	import TrashIcon from 'phosphor-svelte/lib/Trash';
 	import TrayIcon from 'phosphor-svelte/lib/Tray';
 	import UserFocusIcon from 'phosphor-svelte/lib/UserFocus';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import { untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import ConfirmDialog from '#lib/components/confirm-dialog.svelte';
+	import ContactForm from '#lib/components/contact-form.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Item from '#lib/components/ui/item/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -25,6 +31,13 @@
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	let requestId = 0;
+	let editing = $state(false);
+	let editKey = $state(0);
+	let editBusy = $state(false);
+	let editError = $state<string | null>(null);
+	let deleting = $state(false);
+	const editCard = $derived(detail?.cards[0] ?? null);
+	const multipleCards = $derived((detail?.cards.length ?? 0) > 1);
 
 	const initials = (name: string) =>
 		name.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 2).toUpperCase() || '?';
@@ -81,6 +94,49 @@
 			error = (err as Error).message;
 		} finally {
 			if (request === requestId) loading = false;
+		}
+	}
+
+	function openEdit() {
+		editKey += 1;
+		editError = null;
+		editing = true;
+	}
+
+	async function saveEdit(draft: {
+		displayName: string;
+		firstName: string;
+		lastName: string;
+		organization: string;
+		emails: { value: string; type?: string }[];
+		phones: { value: string; type?: string }[];
+		notes: string;
+	}) {
+		if (!editCard) return;
+		editBusy = true;
+		editError = null;
+		try {
+			await client.contacts.edit({ id: editCard.id, contact: draft });
+			editing = false;
+			toast.success('Edit proposal sent to Approvals', {
+				description: 'Approve it there to update your address book.'
+			});
+		} catch (err) {
+			editError = (err as Error).message;
+		} finally {
+			editBusy = false;
+		}
+	}
+
+	async function deleteContact() {
+		if (!detail) return;
+		try {
+			await client.contacts.delete({ id: editCard?.id ?? detail.id });
+			toast.success('Delete proposal sent to Approvals', {
+				description: 'Approve it there to remove the contact from your address book.'
+			});
+		} catch (err) {
+			toast.error((err as Error).message);
 		}
 	}
 </script>
@@ -140,9 +196,21 @@
 					</div>
 				</div>
 			</div>
-			<div class="flex shrink-0 flex-col gap-1 text-sm sm:items-end">
-				<span class="text-xs text-muted-foreground">Last interaction</span>
-				<span>{detail.lastInteractionAt ? when(detail.lastInteractionAt) : 'No interaction yet'}</span>
+			<div class="flex shrink-0 flex-col gap-2 text-sm sm:items-end">
+				<div class="flex flex-col gap-1 sm:items-end">
+					<span class="text-xs text-muted-foreground">Last interaction</span>
+					<span>{detail.lastInteractionAt ? when(detail.lastInteractionAt) : 'No interaction yet'}</span>
+				</div>
+				{#if editCard}
+					<div class="flex flex-wrap gap-2">
+						<Button variant="outline" size="sm" onclick={openEdit}>
+							<PencilSimpleIcon data-icon="inline-start" />Edit
+						</Button>
+						<Button variant="destructive" size="sm" onclick={() => (deleting = true)}>
+							<TrashIcon data-icon="inline-start" />Delete
+						</Button>
+					</div>
+				{/if}
 			</div>
 		</header>
 
@@ -394,3 +462,47 @@
 		</section>
 	{/if}
 </div>
+
+<Dialog.Root
+	bind:open={editing}
+	onOpenChange={(isOpen) => {
+		if (!isOpen) {
+			editing = false;
+			editError = null;
+		}
+	}}
+>
+	<Dialog.Content class="sm:max-w-lg">
+		<Dialog.Header>
+			<Dialog.Title>Edit contact</Dialog.Title>
+			<Dialog.Description>
+				The change goes to Approvals and updates your address book once you approve it.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if editCard}
+			{#if multipleCards}
+				<p class="text-xs text-muted-foreground">
+					This person has several address book entries. This edits the first one; the others
+					stay as they are.
+				</p>
+			{/if}
+			{#key editKey}
+				<ContactForm
+					initial={editCard}
+					busy={editBusy}
+					error={editError}
+					oncancel={() => (editing = false)}
+					onsubmit={saveEdit}
+				/>
+			{/key}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<ConfirmDialog
+	bind:open={deleting}
+	title="Delete this contact?"
+	description="The delete waits in Approvals. Once approved the address book entry is removed; mail history stays."
+	confirmLabel="Propose delete"
+	onconfirm={() => void deleteContact()}
+/>

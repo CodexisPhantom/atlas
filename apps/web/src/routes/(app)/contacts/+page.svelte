@@ -1,22 +1,29 @@
 <script lang="ts">
 	import AddressBookIcon from 'phosphor-svelte/lib/AddressBook';
 	import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlass';
+	import PlusIcon from 'phosphor-svelte/lib/Plus';
 	import UserFocusIcon from 'phosphor-svelte/lib/UserFocus';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import XIcon from 'phosphor-svelte/lib/X';
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import ContactForm from '#lib/components/contact-form.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import * as Field from '#lib/components/ui/field/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as Item from '#lib/components/ui/item/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { client } from '#lib/orpc.js';
 
 	type Contact = Awaited<ReturnType<typeof client.contacts.list>>['items'][number];
+	type CardAccount = Awaited<ReturnType<typeof client.contacts.accounts>>[number];
 
 	let query = $state('');
 	let items = $state.raw<Contact[]>([]);
@@ -28,6 +35,15 @@
 	let error = $state<string | null>(null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let token = 0;
+	let creating = $state(false);
+	let createKey = $state(0);
+	let createBusy = $state(false);
+	let createError = $state<string | null>(null);
+	let accounts = $state.raw<CardAccount[]>([]);
+	let accountsLoaded = $state(false);
+	let accountsError = $state<string | null>(null);
+	let accountId = $state('');
+	const enabledAccounts = $derived(accounts.filter((account) => account.enabled));
 
 	const trimmedQuery = $derived(query.trim());
 	const searching = $derived(trimmedQuery !== '');
@@ -106,6 +122,52 @@
 		scheduleSearch(0);
 	}
 
+	async function openCreate() {
+		creating = true;
+		createKey += 1;
+		createError = null;
+		accountsLoaded = false;
+		accountsError = null;
+		accounts = [];
+		accountId = '';
+		try {
+			accounts = await client.contacts.accounts();
+			const enabled = accounts.filter((account) => account.enabled);
+			accountId = enabled.length === 1 ? enabled[0]!.id : (enabled[0]?.id ?? '');
+		} catch (err) {
+			accountsError = (err as Error).message;
+		} finally {
+			accountsLoaded = true;
+		}
+	}
+
+	async function createContact(draft: {
+		displayName: string;
+		firstName: string;
+		lastName: string;
+		organization: string;
+		emails: { value: string; type?: string }[];
+		phones: { value: string; type?: string }[];
+		notes: string;
+	}) {
+		createBusy = true;
+		createError = null;
+		try {
+			await client.contacts.create({
+				...draft,
+				...(enabledAccounts.length > 1 && accountId ? { accountId } : {})
+			});
+			creating = false;
+			toast.success('Contact proposal sent to Approvals', {
+				description: 'Approve it there to write the contact to your address book.'
+			});
+		} catch (err) {
+			createError = (err as Error).message;
+		} finally {
+			createBusy = false;
+		}
+	}
+
 	onMount(() => {
 		scheduleSearch(0);
 		return () => clearTimeout(timer);
@@ -128,21 +190,26 @@
 {/snippet}
 
 <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:p-6">
-	<header class="flex flex-col gap-1">
-		<h1 class="font-heading text-2xl font-medium">Contacts</h1>
-		<p class="text-sm text-muted-foreground">
-			{#if trimmedQuery}
-				{#if error}
-					Couldn't search contacts.
-				{:else if loaded && appliedQuery === trimmedQuery}
-					{total} {total === 1 ? 'contact matches' : 'contacts match'} your search.
+	<header class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+		<div class="flex flex-col gap-1">
+			<h1 class="font-heading text-2xl font-medium">Contacts</h1>
+			<p class="text-sm text-muted-foreground">
+				{#if trimmedQuery}
+					{#if error}
+						Couldn't search contacts.
+					{:else if loaded && appliedQuery === trimmedQuery}
+						{total} {total === 1 ? 'contact matches' : 'contacts match'} your search.
+					{:else}
+						Searching contacts…
+					{/if}
 				{:else}
-					Searching contacts…
+					One entry per person, built from your address books and mail history.
 				{/if}
-			{:else}
-				One entry per person, built from your address books and mail history.
-			{/if}
-		</p>
+			</p>
+		</div>
+		<Button class="shrink-0 self-start" onclick={openCreate}>
+			<PlusIcon data-icon="inline-start" />New contact
+		</Button>
 	</header>
 
 	{#if error}
@@ -281,3 +348,74 @@
 		</Button>
 	{/if}
 </div>
+
+<Dialog.Root
+	bind:open={creating}
+	onOpenChange={(isOpen) => {
+		if (!isOpen) {
+			creating = false;
+			createError = null;
+		}
+	}}
+>
+	<Dialog.Content class="sm:max-w-lg">
+		<Dialog.Header>
+			<Dialog.Title>Add a contact</Dialog.Title>
+			<Dialog.Description>
+				The contact is written to your address book once you approve the proposal.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if accountsError}
+			<Alert.Root variant="destructive">
+				<WarningCircleIcon />
+				<Alert.Title>Couldn't load address books</Alert.Title>
+				<Alert.Description>{accountsError}</Alert.Description>
+			</Alert.Root>
+		{:else if !accountsLoaded}
+			<div class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+				<Spinner />Checking address book accounts…
+			</div>
+		{:else if enabledAccounts.length === 0}
+			<Alert.Root>
+				<AddressBookIcon />
+				<Alert.Title>No address book account connected</Alert.Title>
+				<Alert.Description>
+					Connect an address book in Connectors before adding contacts.
+				</Alert.Description>
+				<Alert.Action>
+					<Button variant="outline" size="sm" href="/connectors">Open Connectors</Button>
+				</Alert.Action>
+			</Alert.Root>
+		{:else}
+			{#if enabledAccounts.length > 1}
+				<Field.Field>
+					<Field.Label for="contact-account">Address book</Field.Label>
+					<Select.Root
+						type="single"
+						value={accountId}
+						onValueChange={(value) => {
+							if (value) accountId = value;
+						}}
+					>
+						<Select.Trigger id="contact-account" class="w-full">
+							{accounts.find((account) => account.id === accountId)?.username ?? 'Pick an account'}
+						</Select.Trigger>
+						<Select.Content>
+							{#each enabledAccounts as account (account.id)}
+								<Select.Item value={account.id} label={account.username} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				</Field.Field>
+			{/if}
+			{#key createKey}
+				<ContactForm
+					busy={createBusy}
+					error={createError}
+					oncancel={() => (creating = false)}
+					onsubmit={createContact}
+				/>
+			{/key}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
