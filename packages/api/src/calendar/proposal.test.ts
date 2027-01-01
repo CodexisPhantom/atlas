@@ -1,17 +1,18 @@
 import type { Database } from "@atlas/db";
-import { calEvents } from "@atlas/db/schema/calendar";
+import { user } from "@atlas/db/schema/auth";
+import { calCalendars, calEvents } from "@atlas/db/schema/calendar";
 import { contacts } from "@atlas/db/schema/contacts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mockAudit } from "evlog";
 import { eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 
-import { decide, executeProposal } from "../approvals/service";
+import { decide, executeProposal, getProposal } from "../approvals/service";
 import { createCapabilityRegistry, type CapabilityRegistry } from "../capabilities";
 import { createChatTools, type Tool } from "../chat/tools";
 import { createCardAccount } from "../contacts/accounts";
 import { createTestDb } from "../test-db";
-import { createCalendarAccount } from "./accounts";
+import { createCalendarAccount, setCalendarEnabled } from "./accounts";
 import { openCalDavConnector, type CalDavConnectionConfig } from "./connector";
 import {
   caldavCredentials,
@@ -80,7 +81,7 @@ async function setup() {
     vcard: "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Marie Dupont\r\nEND:VCARD\r\n",
   });
   const tools = toolMap(db, registry);
-  return { db, server, account, registry, tools };
+  return { db, server, account, registry, tools, card };
 }
 
 describe("create_event proposal from chat", () => {
@@ -268,5 +269,334 @@ describe("create_event proposal from chat", () => {
     expect(JSON.stringify(proposal)).not.toContain("+41 79 123 45 67");
     const restored = tools.propose_create_event!.restoreText!(JSON.stringify(proposal));
     expect(restored).toContain("+41 79 123 45 67");
+  });
+
+  test("masks emails, names, event fields, results and errors in the model view", async () => {
+    const { db, registry, tools, card } = await setup();
+    await db.insert(contacts).values({
+      provider: "infomaniak",
+      accountId: card.id,
+      addressBook: "https://sync.infomaniak.com/addressbooks/AB12345/contacts/",
+      externalId: "marco.vcf",
+      displayName: "Marco Rossi",
+      emails: [{ value: "marco@example.ch" }],
+      phones: [],
+      vcard: "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Marco Rossi\r\nEND:VCARD\r\n",
+    });
+    const proposal = await run(tools, "propose_create_event", {
+      summary: "Revue Marie Dupont <marie@example.ch>",
+      description: "Appeler +41 79 555 01 01",
+      location: "Chez Marie Dupont",
+      attendees: [{ email: "marie@example.ch", name: "Marie Dupont" }],
+      start: "2026-11-20T09:00:00Z",
+      end: "2026-11-20T09:45:00Z",
+    });
+    const serialized = JSON.stringify(proposal);
+    for (const secret of ["Marie Dupont", "marie@example.ch", "+41 79 555 01 01"]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(proposal.payload.summary).toContain("<PERSON_");
+    expect(proposal.payload.summary).toContain("<EMAIL_");
+    expect(proposal.payload.description).toContain("<PHONE_");
+    expect(proposal.payload.location).toContain("<PERSON_");
+    expect(proposal.payload.attendees[0].name).toContain("<PERSON_");
+    expect(proposal.payload.attendees[0].email).toContain("<EMAIL_");
+    expect(proposal.summary).not.toContain("Marie");
+    expect(tools.propose_create_event!.restoreText!(serialized)).toContain("marie@example.ch");
+
+    const done = await approveAndExecute(db, registry, proposal.id);
+    expect(done.status).toBe("executed");
+    const viewed = (await tools.get_proposal!.run(
+      { id: proposal.id },
+      { id: "call-view-masked", name: "get_proposal", arguments: {} },
+    )) as { result: { summary: string; resourceHref?: string } | null; error: string | null };
+    expect(viewed.result?.summary).toContain("<PERSON_");
+    expect(JSON.stringify(viewed)).not.toContain("Marie Dupont");
+    expect(viewed.result?.resourceHref).toBeUndefined();
+
+    const unknown = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-20T09:00:00Z",
+      end: "2026-11-20T09:45:00Z",
+      attendees: ["Mystery Person"],
+    });
+    expect(unknown.error).toContain("<PERSON_");
+    expect(JSON.stringify(unknown)).not.toContain("Mystery Person");
+
+    const ambiguous = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-20T09:00:00Z",
+      end: "2026-11-20T09:45:00Z",
+      attendees: ["Mar"],
+    });
+    expect(ambiguous.error).toContain("Several contacts match");
+    for (const secret of ["Marie Dupont", "Marco Rossi", "marie@example.ch", "marco@example.ch"]) {
+      expect(JSON.stringify(ambiguous)).not.toContain(secret);
+    }
+  });
+
+  test("edit_proposal re-resolves placeholders from the masked model view", async () => {
+    const { db, tools } = await setup();
+    const proposal = await run(tools, "propose_create_event", {
+      summary: "Point +41 79 123 45 67",
+      attendees: [{ email: "marie@example.ch", name: "Marie Dupont" }],
+      start: "2026-11-21T09:00:00Z",
+      end: "2026-11-21T09:45:00Z",
+    });
+    const edited = await run(tools, "edit_proposal", {
+      id: proposal.id,
+      payload: { ...proposal.payload, location: "Salle 3" },
+    });
+    expect(edited).toMatchObject({ status: "edited", payload: { location: "Salle 3" } });
+    expect(edited.payload.attendees[0].email).toContain("<EMAIL_");
+    const row = await getProposal(db, proposal.id, userId);
+    const stored = row.payload as {
+      summary: string;
+      attendees: { email: string; name?: string }[];
+    };
+    expect(stored.summary).toContain("+41 79 123 45 67");
+    expect(stored.attendees[0]!.email).toBe("marie@example.ch");
+    expect(stored.attendees[0]!.name).toBe("Marie Dupont");
+  });
+
+  test("uses an explicit calendarId and refuses VTODO-only calendars on prepare and execute", async () => {
+    const { db, server, registry, tools, account } = await setup();
+    const calendars = await db
+      .select()
+      .from(calCalendars)
+      .where(eq(calCalendars.accountId, account.id));
+    const team = calendars.find((calendar) => calendar.href.endsWith("/team/"))!;
+    const proposal = await run(tools, "propose_create_event", {
+      summary: "Team sync",
+      start: "2026-11-22T09:00:00Z",
+      end: "2026-11-22T09:30:00Z",
+      calendarId: team.id,
+    });
+    expect(proposal.payload.calendarId).toBe(team.id);
+    const done = await approveAndExecute(db, registry, proposal.id);
+    expect(done.status).toBe("executed");
+    expect(server.created[0]!.href).toContain("/team/");
+
+    const [vtodo] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: account.id,
+        href: "https://sync.infomaniak.com/calendars/AB12345/tasks/",
+        name: "Tâches",
+        supportedComponents: ["VTODO"],
+      })
+      .returning();
+    const refused = await run(tools, "propose_create_event", {
+      summary: "Task",
+      start: "2026-11-22T10:00:00Z",
+      end: "2026-11-22T10:30:00Z",
+      calendarId: vtodo!.id,
+    });
+    expect(refused).toEqual({ error: expect.stringContaining("does not support events") });
+
+    const good = await run(tools, "propose_create_event", {
+      summary: "Edited",
+      start: "2026-11-22T11:00:00Z",
+      end: "2026-11-22T11:30:00Z",
+    });
+    await decide(db, good.id, userId, {
+      event: "edit",
+      payload: { ...good.payload, calendarId: vtodo!.id },
+    });
+    await decide(db, good.id, userId, { event: "approve" });
+    const failed = await executeProposal(db, good.id, registry.executors());
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toContain("does not support events");
+    expect(server.created).toHaveLength(1);
+  });
+
+  test("handles multiple and disabled accounts without exposing usernames", async () => {
+    const { db, tools, account } = await setup();
+    const second = await createCalendarAccount(db, key, {
+      userId,
+      provider: "infomaniak",
+      email: "other@ik.me",
+      username: "ZZ99999",
+      password: "password",
+    });
+    const multiple = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-23T09:00:00Z",
+      end: "2026-11-23T09:30:00Z",
+    });
+    expect(multiple).toEqual({
+      error: expect.stringContaining("Several calendar accounts are connected"),
+    });
+    expect(multiple.error).not.toContain("AB12345");
+    expect(multiple.error).not.toContain("ZZ99999");
+    expect(multiple.error).toContain(account.id);
+    expect(multiple.error).toContain(second.id);
+
+    const noCalendars = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-23T09:00:00Z",
+      end: "2026-11-23T09:30:00Z",
+      accountId: second.id,
+    });
+    expect(noCalendars).toEqual({
+      error: expect.stringContaining("No calendar on this account supports events"),
+    });
+
+    const chosen = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-23T09:00:00Z",
+      end: "2026-11-23T09:30:00Z",
+      accountId: account.id,
+    });
+    expect(chosen.payload.accountId).toBe(account.id);
+
+    const calendarId = chosen.payload.calendarId as string;
+    await setCalendarEnabled(db, account.id, userId, false);
+    const disabledCalendar = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-23T09:00:00Z",
+      end: "2026-11-23T09:30:00Z",
+      calendarId,
+    });
+    expect(disabledCalendar).toEqual({
+      error: expect.stringContaining("Calendar account is disabled"),
+    });
+    const disabledAccount = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-23T09:00:00Z",
+      end: "2026-11-23T09:30:00Z",
+      accountId: account.id,
+    });
+    expect(disabledAccount).toEqual({
+      error: expect.stringContaining("Calendar account is disabled"),
+    });
+
+    await setCalendarEnabled(db, second.id, userId, false);
+    const noEnabled = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-23T09:00:00Z",
+      end: "2026-11-23T09:30:00Z",
+    });
+    expect(noEnabled).toEqual({
+      error: expect.stringContaining("No calendar account is connected"),
+    });
+  });
+
+  test("validates attendees and bounds", async () => {
+    const { tools } = await setup();
+    const base = {
+      summary: "Point",
+      start: "2026-11-24T09:00:00Z",
+      end: "2026-11-24T09:30:00Z",
+    };
+    const duplicate = await run(tools, "propose_create_event", {
+      ...base,
+      attendees: ["marie@example.ch", { email: "MARIE@example.ch", name: "Marie Dupont" }],
+    });
+    expect(duplicate.payload.attendees).toHaveLength(1);
+
+    for (const attendees of [[null], [123], [{}], [""], [["x"]], 42]) {
+      const result = await run(tools, "propose_create_event", { ...base, attendees });
+      expect(result).toEqual({ error: expect.any(String) });
+    }
+    const invalidEmail = await run(tools, "propose_create_event", {
+      ...base,
+      attendees: [{ email: "bad@invalid" }],
+    });
+    expect(invalidEmail).toEqual({ error: expect.stringContaining("valid email") });
+
+    const tooMany = await run(tools, "propose_create_event", {
+      ...base,
+      attendees: Array.from({ length: 51 }, (_, index) => `guest${index}@example.ch`),
+    });
+    expect(tooMany).toEqual({ error: expect.stringContaining("at most 50") });
+
+    const mismatched = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-24",
+      end: "2026-11-24T10:00:00Z",
+    });
+    expect(mismatched).toEqual({
+      error: expect.stringContaining("both be dates or both be date-times"),
+    });
+  });
+
+  test("keeps another user's calendar out of propose_create_event", async () => {
+    const { db, tools, account } = await setup();
+    const otherUser = "u-proposal-other";
+    await db.insert(user).values({ id: otherUser, name: "Other", email: "other@test.dev" });
+    const otherAccount = await createCalendarAccount(db, key, {
+      userId: otherUser,
+      provider: "infomaniak",
+      email: "other@ik.me",
+      username: "GH12345",
+      password: "password",
+    });
+    const [otherCalendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: otherAccount.id,
+        href: "https://sync.infomaniak.com/calendars/GH12345/primary/",
+        name: "Other",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    const byCalendar = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-24T09:00:00Z",
+      end: "2026-11-24T09:30:00Z",
+      calendarId: otherCalendar!.id,
+    });
+    expect(byCalendar).toEqual({ error: "Calendar not found." });
+    const byAccount = await run(tools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-24T09:00:00Z",
+      end: "2026-11-24T09:30:00Z",
+      accountId: otherAccount.id,
+    });
+    expect(byAccount).toEqual({ error: "Calendar account not found." });
+
+    const [ownCalendar] = await db
+      .select()
+      .from(calCalendars)
+      .where(eq(calCalendars.accountId, account.id));
+    const otherTools = Object.fromEntries(
+      createChatTools({
+        db,
+        userId: otherUser,
+        sessionId: "s1",
+        registry: createCapabilityRegistry({ db, encryptionKey: key }),
+      }).map((tool) => [tool.definition.name, tool]),
+    );
+    const cross = await run(otherTools, "propose_create_event", {
+      summary: "Point",
+      start: "2026-11-24T09:00:00Z",
+      end: "2026-11-24T09:30:00Z",
+      calendarId: ownCalendar!.id,
+    });
+    expect(cross).toEqual({ error: "Calendar not found." });
+  });
+
+  test("concurrent execute calls create one event", async () => {
+    const { db, server, registry, tools } = await setup();
+    const proposal = await run(tools, "propose_create_event", {
+      summary: "Race",
+      start: "2026-11-26T09:00:00Z",
+      end: "2026-11-26T09:30:00Z",
+    });
+    await decide(db, proposal.id, userId, { event: "approve" });
+    const results = await Promise.all([
+      executeProposal(db, proposal.id, registry.executors()),
+      executeProposal(db, proposal.id, registry.executors()),
+    ]);
+    expect(results.some((result) => result.status === "executed")).toBe(true);
+    expect(server.created).toHaveLength(1);
+    const row = await getProposal(db, proposal.id, userId);
+    expect(row.status).toBe("executed");
+    const rows = await db
+      .select()
+      .from(calEvents)
+      .where(eq(calEvents.uid, `${proposal.id}@atlas`));
+    expect(rows).toHaveLength(1);
   });
 });

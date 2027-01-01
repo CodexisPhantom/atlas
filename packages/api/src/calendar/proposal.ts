@@ -1,27 +1,31 @@
 import type { Database } from "@atlas/db";
 import { calAccounts, calCalendars } from "@atlas/db/schema/calendar";
+import { restore, Vault } from "@atlas/privacy";
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Proposal } from "../approvals/service";
 import type { ProposalType } from "../capabilities/types";
-import { resolveRecipientEmail } from "../contacts/manage";
+import { resolveRecipientEmail, type ContactMasker } from "../contacts/manage";
 import { resolveTimeZone } from "../time";
 import { listCalendarAccounts } from "./accounts";
 import type { CalDavConnectionConfig, CalDavConnector } from "./connector";
 import { parseCalendarEventRange } from "./events";
-import { maskText, type CalendarMaskContext } from "./mask";
+import {
+  createCalendarMaskContext,
+  createCalendarMasker,
+  maskEmail,
+  maskPerson,
+  maskText,
+  registerAttendeeNames,
+  type CalendarMaskContext,
+} from "./mask";
 import { createCalendarEvent } from "./sync";
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-const emailSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(320)
-  .refine((value) => /^[^\s@]+@[^\s@]+$/.test(value), "Expected an email address");
+const emailSchema = z.string().trim().max(320).pipe(z.email());
 
 export const createEventSchema = z.object({
   accountId: z.string().min(1),
@@ -124,7 +128,7 @@ async function resolveCalendarTarget(
   } else if (enabled.length > 1) {
     return {
       error: `Several calendar accounts are connected: ${enabled
-        .map((candidate) => candidate.username)
+        .map((candidate, index) => `account ${index + 1} (${candidate.id})`)
         .join(", ")}. Ask the user which one to use.`,
     };
   }
@@ -174,15 +178,26 @@ function parseSchedule(
 
 type Attendee = { email: string; name?: string };
 
+function maskedQuery(mask: ContactMasker | undefined, text: string): string {
+  return mask ? mask.text(text) : "[name]";
+}
+
 async function resolveAttendees(
   db: Database,
   userId: string,
   value: unknown,
+  mask?: ContactMasker,
 ): Promise<Attendee[] | { error: string }> {
   if (value === undefined || value === null) return [];
-  const entries =
-    typeof value === "string" ? (value.trim() ? [value] : []) : Array.isArray(value) ? value : null;
-  if (!entries) return { error: "attendees must be a list of emails or contact names" };
+  let entries: unknown[];
+  if (typeof value === "string") {
+    if (!value.trim()) return { error: "attendees must be a list of emails or contact names" };
+    entries = [value];
+  } else if (Array.isArray(value)) {
+    entries = value;
+  } else {
+    return { error: "attendees must be a list of emails or contact names" };
+  }
   const resolved: Attendee[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
@@ -190,48 +205,57 @@ async function resolveAttendees(
     let name: string | undefined;
     if (typeof entry === "string") {
       const text = entry.trim();
-      if (!text) continue;
+      if (!text) return { error: "Each attendee must be an email address or contact name." };
       if (text.includes("@")) {
         email = text;
       } else {
-        const contact = await resolveRecipientEmail(db, userId, text);
+        const contact = await resolveRecipientEmail(db, userId, text, mask);
         if (contact && "error" in contact) return contact;
         if (!contact) {
-          return { error: `No contact matches "${text}". Ask the user for the email address.` };
+          return {
+            error: `No contact matches "${maskedQuery(mask, text)}". Ask the user for the email address.`,
+          };
         }
         email = contact.email;
+        name = text;
       }
     } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       const record = entry as Record<string, unknown>;
       name = cleanText(record.name);
       const rawEmail = cleanText(record.email);
+      if (!rawEmail && !name) {
+        return { error: "Each attendee needs an email address or a contact name." };
+      }
       if (rawEmail) {
         if (rawEmail.includes("@")) email = rawEmail;
         else {
-          const contact = await resolveRecipientEmail(db, userId, rawEmail);
+          const contact = await resolveRecipientEmail(db, userId, rawEmail, mask);
           if (contact && "error" in contact) return contact;
           if (!contact) {
             return {
-              error: `No contact matches "${rawEmail}". Ask the user for the email address.`,
+              error: `No contact matches "${maskedQuery(mask, rawEmail)}". Ask the user for the email address.`,
             };
           }
           email = contact.email;
+          name ??= rawEmail;
         }
       } else if (name) {
-        const contact = await resolveRecipientEmail(db, userId, name);
+        const contact = await resolveRecipientEmail(db, userId, name, mask);
         if (contact && "error" in contact) return contact;
         if (!contact) {
-          return { error: `No contact matches "${name}". Ask the user for the email address.` };
+          return {
+            error: `No contact matches "${maskedQuery(mask, name)}". Ask the user for the email address.`,
+          };
         }
         email = contact.email;
       }
+    } else {
+      return { error: "Each attendee must be an email address or contact name." };
     }
-    if (!email) continue;
+    if (!email) return { error: "Each attendee needs an email address or a contact name." };
     const checked = emailSchema.safeParse(email);
     if (!checked.success) {
-      return {
-        error: `Invalid attendee email "${email}": ${checked.error.issues[0]?.message ?? "invalid"}`,
-      };
+      return { error: "Each attendee needs a valid email address." };
     }
     const key = checked.data.toLowerCase();
     if (seen.has(key)) continue;
@@ -242,13 +266,43 @@ async function resolveAttendees(
   return resolved;
 }
 
+type RestorableValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | RestorableValue[]
+  | { [key: string]: RestorableValue };
+
+function restorePayload(value: RestorableValue, vault: Vault, missing: string[]): RestorableValue {
+  if (typeof value === "string") {
+    const result = restore(value, vault);
+    missing.push(...result.unknown);
+    return result.text;
+  }
+  if (Array.isArray(value)) return value.map((entry) => restorePayload(entry, vault, missing));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, restorePayload(entry, vault, missing)]),
+    );
+  }
+  return value;
+}
+
 export async function prepareCreateEvent(
   db: Database,
   userId: string,
   raw: Record<string, unknown>,
-  options: { timeZone?: string } = {},
+  options: { timeZone?: string; ctx?: CalendarMaskContext } = {},
 ): Promise<{ payload: CreateEventPayload } | { error: string }> {
-  const parsed = proposeEventArgsSchema.safeParse(raw);
+  const ctx = options.ctx ?? createCalendarMaskContext(new Vault());
+  const missing: string[] = [];
+  const restored = restorePayload(raw as RestorableValue, ctx.vault, missing);
+  if (missing.length > 0) {
+    return { error: "The event contains a placeholder that is not known in this session." };
+  }
+  const parsed = proposeEventArgsSchema.safeParse(restored);
   if (!parsed.success) {
     return { error: `Invalid event: ${describeIssues(parsed.error)}` };
   }
@@ -262,7 +316,12 @@ export async function prepareCreateEvent(
   const timeZone = resolveTimeZone(options.timeZone);
   const schedule = parseSchedule(parsed.data.start, parsed.data.end, timeZone);
   if ("error" in schedule) return schedule;
-  const attendees = await resolveAttendees(db, userId, parsed.data.attendees);
+  const attendees = await resolveAttendees(
+    db,
+    userId,
+    parsed.data.attendees,
+    createCalendarMasker(ctx),
+  );
   if ("error" in attendees) return attendees;
   const description = cleanText(parsed.data.description);
   const location = cleanText(parsed.data.location);
@@ -388,8 +447,8 @@ async function maskPayload(payload: Record<string, unknown>, ctx: CalendarMaskCo
       if (!email) continue;
       const name = textOf(record.name);
       masked.push({
-        email: await maskText(email, ctx),
-        ...(name ? { name: await maskText(name, ctx) } : {}),
+        email: maskEmail(email, ctx),
+        ...(name ? { name: maskPerson(name, ctx) } : {}),
       });
     }
     out.attendees = masked;
@@ -401,7 +460,7 @@ async function maskResult(result: unknown, ctx: CalendarMaskContext) {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
   const source = result as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const key of ["id", "uid", "resourceHref", "calendarId", "start", "end"] as const) {
+  for (const key of ["id", "uid", "calendarId", "start", "end"] as const) {
     if (typeof source[key] === "string") out[key] = source[key];
   }
   if (typeof source.allDay === "boolean") out.allDay = source.allDay;
@@ -410,6 +469,7 @@ async function maskResult(result: unknown, ctx: CalendarMaskContext) {
 }
 
 export async function createEventProposalView(proposal: Proposal, ctx: CalendarMaskContext) {
+  registerAttendeeNames(proposal.payload.attendees, ctx);
   return {
     id: proposal.id,
     actionType: proposal.actionType,
@@ -418,7 +478,7 @@ export async function createEventProposalView(proposal: Proposal, ctx: CalendarM
     status: proposal.status,
     actor: proposal.actor,
     result: await maskResult(proposal.result, ctx),
-    error: proposal.error ? await maskText(proposal.error, ctx) : null,
+    error: proposal.error ? "Action failed. Open the approval queue for details." : null,
     createdAt: proposal.createdAt,
   };
 }
@@ -435,7 +495,10 @@ export function createEventType(
     auditResult: auditEventResult,
     modelView: (proposal) => createEventProposalView(proposal, ctx),
     async prepare(payload, context) {
-      return prepareCreateEvent(context.db, context.userId, payload, context);
+      return prepareCreateEvent(context.db, context.userId, payload, {
+        timeZone: context.timeZone,
+        ctx,
+      });
     },
     async execute(payload, proposal) {
       const parsed = createEventSchema.safeParse(payload);
@@ -445,12 +508,17 @@ export function createEventType(
       const data = parsed.data;
       const schedule = parseStoredSchedule(data);
       if ("error" in schedule) throw new Error(`Invalid event proposal: ${schedule.error}`);
+      const target = await resolveCalendarTarget(db, proposal.userId, {
+        accountId: data.accountId,
+        calendarId: data.calendarId,
+      });
+      if ("error" in target) throw new Error(target.error);
       const created = await createCalendarEvent(
         db,
         encryptionKey,
-        data.accountId,
+        target.accountId,
         proposal.userId,
-        data.calendarId,
+        target.calendarId,
         {
           uid: `${proposal.id}@atlas`,
           summary: data.summary,
