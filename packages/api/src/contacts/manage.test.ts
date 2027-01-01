@@ -62,8 +62,13 @@ async function setup(
 }
 
 let calls = 0;
-function toolMap(db: Database, registry: CapabilityRegistry, userId = "u1") {
-  const tools = createChatTools({ db, userId, sessionId: "s1", registry });
+function toolMap(
+  db: Database,
+  registry: CapabilityRegistry,
+  userId = "u1",
+  options: { mailPrivacy?: MailPrivacyConfig; vault?: Vault } = {},
+) {
+  const tools = createChatTools({ db, userId, sessionId: "s1", registry, ...options });
   return Object.fromEntries(tools.map((tool) => [tool.definition.name, tool]));
 }
 
@@ -274,9 +279,7 @@ describe("contact management from chat", () => {
       result: { id: row!.id, deleted: true },
     });
     expect(server.requests.filter((request) => request.method === "DELETE")).toHaveLength(1);
-    expect(
-      await db.select().from(contacts).where(eq(contacts.id, row!.id)),
-    ).toHaveLength(0);
+    expect(await db.select().from(contacts).where(eq(contacts.id, row!.id))).toHaveLength(0);
     const afterDelete = await openCardConnector(config);
     try {
       expect(await afterDelete.fetchContact(row!.externalId)).toBeNull();
@@ -406,10 +409,7 @@ describe("contact management from chat", () => {
       },
     });
     expect(proposal.status).toBe("pending");
-    const [stored] = await db
-      .select()
-      .from(proposals)
-      .where(eq(proposals.id, proposal.id));
+    const [stored] = await db.select().from(proposals).where(eq(proposals.id, proposal.id));
     expect(stored?.payload.to).toEqual(["marie@example.com"]);
 
     const ambiguous = await run(tools, "create_proposal", {
@@ -530,6 +530,84 @@ describe("contact management from chat", () => {
     expect(ambiguousText).not.toContain("jo.one@example.ch");
     expect(ambiguousText).toContain("Several contacts match");
     expect(tools.propose_edit_contact!.restoreText!(ambiguousText)).toContain("Jo March");
+  });
+
+  test("send_email recipient errors stay masked in pseudonymized mode", async () => {
+    const vault = new Vault();
+    const { db, account, registry } = await setup("u1", { mailPrivacy: PSEUDO, vault });
+    const base = {
+      provider: "infomaniak" as const,
+      accountId: account.id,
+      addressBook: "/books/1/",
+      phones: [],
+      vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n",
+    };
+    await db.insert(contacts).values([
+      {
+        ...base,
+        externalId: "/books/1/jo-one.vcf",
+        displayName: "Jo March",
+        emails: [{ value: "jo.one@example.ch" }],
+      },
+      {
+        ...base,
+        externalId: "/books/1/jo-two.vcf",
+        displayName: "Jo March",
+        emails: [{ value: "jo.two@example.ch" }],
+      },
+      {
+        ...base,
+        externalId: "/books/1/two-emails.vcf",
+        displayName: "Two Emails",
+        emails: [{ value: "a@example.ch" }, { value: "b@example.ch" }],
+      },
+      {
+        ...base,
+        externalId: "/books/1/no-email.vcf",
+        displayName: "No Mail",
+        emails: [],
+      },
+    ]);
+    await createMailAccount(db, key, {
+      userId: "u1",
+      provider: "gmail",
+      email: "me@example.com",
+      password: "pw",
+    });
+    const tools = toolMap(db, registry, "u1", { mailPrivacy: PSEUDO, vault });
+    const send = (to: string[]) =>
+      run(tools, "create_proposal", {
+        actionType: "send_email",
+        summary: "Email",
+        payload: { to, subject: "Hello", text: "Hi." },
+      });
+    const restore = (value: unknown) => tools.find_contact!.restoreText!(JSON.stringify(value));
+
+    const ambiguous = await send(["Jo March"]);
+    const ambiguousText = JSON.stringify(ambiguous);
+    expect(ambiguous).toEqual({ error: expect.stringContaining("Several contacts match") });
+    for (const secret of ["Jo March", "jo.one@example.ch", "jo.two@example.ch"]) {
+      expect(ambiguousText).not.toContain(secret);
+    }
+    expect(restore(ambiguous)).toContain("Jo March");
+
+    const several = await send(["Two Emails"]);
+    const severalText = JSON.stringify(several);
+    expect(several).toEqual({ error: expect.stringContaining("several email addresses") });
+    for (const secret of ["Two Emails", "a@example.ch", "b@example.ch"]) {
+      expect(severalText).not.toContain(secret);
+    }
+    expect(restore(several)).toContain("Two Emails");
+
+    const missing = await send(["No Mail"]);
+    expect(missing).toEqual({ error: expect.stringContaining("has no email address") });
+    expect(JSON.stringify(missing)).not.toContain("No Mail");
+    expect(restore(missing)).toContain("No Mail");
+
+    const unknown = await send(["Unknown Person"]);
+    expect(unknown).toEqual({ error: expect.stringContaining("No contact matches") });
+    expect(JSON.stringify(unknown)).not.toContain("Unknown Person");
+    expect(restore(unknown)).toContain("Unknown Person");
   });
 
   test("create recovers from a 412 when the proposal contact already exists on the provider", async () => {

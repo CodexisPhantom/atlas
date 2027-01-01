@@ -39,7 +39,7 @@ export type ContactsCapabilityOptions = ContactExecutorOptions & {
   vault?: Vault;
 };
 
-type ContactMaskContext = { privacy: MailPrivacyConfig; vault: Vault };
+export type ContactMaskContext = { privacy: MailPrivacyConfig; vault: Vault };
 
 const masked = (ctx: ContactMaskContext) => ctx.privacy.content === "pseudonymized";
 const maskOptionsFor = (ctx: ContactMaskContext) => ({
@@ -76,9 +76,7 @@ function maskSnapshot(snapshot: ContactSnapshot, ctx: ContactMaskContext): Conta
     firstName: snapshot.firstName === null ? null : maskPerson(snapshot.firstName, ctx),
     lastName: snapshot.lastName === null ? null : maskPerson(snapshot.lastName, ctx),
     organization:
-      snapshot.organization === null
-        ? null
-        : maskValue(snapshot.organization, ctx, "PERSON"),
+      snapshot.organization === null ? null : maskValue(snapshot.organization, ctx, "PERSON"),
     emails: maskFieldList(snapshot.emails, ctx, "EMAIL"),
     phones: maskFieldList(snapshot.phones, ctx, "PHONE"),
     notes: snapshot.notes === null ? null : maskValue(snapshot.notes, ctx, "SECRET"),
@@ -90,8 +88,7 @@ function maskListItem(item: ContactListItem, ctx: ContactMaskContext): ContactLi
   return {
     ...item,
     displayName: maskPerson(item.displayName, ctx),
-    organization:
-      item.organization === null ? null : maskValue(item.organization, ctx, "PERSON"),
+    organization: item.organization === null ? null : maskValue(item.organization, ctx, "PERSON"),
     emails: item.emails.map((email) => maskValue(email, ctx, "EMAIL")),
     phones: maskFieldList(item.phones, ctx, "PHONE"),
   };
@@ -104,7 +101,7 @@ function maskQuery(text: string, ctx: ContactMaskContext): string {
   return maskPerson(text, ctx);
 }
 
-function contactMasker(ctx: ContactMaskContext): ContactMasker {
+export function contactMasker(ctx: ContactMaskContext): ContactMasker {
   return {
     item: (item) => maskListItem(item, ctx),
     text: (text) => maskQuery(text, ctx),
@@ -261,7 +258,9 @@ function maskResult(value: unknown, ctx: ContactMaskContext) {
     out.emails = maskFieldList(
       source.emails.filter(
         (field): field is { value: string; type?: string } =>
-          Boolean(field) && typeof field === "object" && typeof (field as { value?: unknown }).value === "string",
+          Boolean(field) &&
+          typeof field === "object" &&
+          typeof (field as { value?: unknown }).value === "string",
       ),
       ctx,
       "EMAIL",
@@ -271,7 +270,9 @@ function maskResult(value: unknown, ctx: ContactMaskContext) {
     out.phones = maskFieldList(
       source.phones.filter(
         (field): field is { value: string; type?: string } =>
-          Boolean(field) && typeof field === "object" && typeof (field as { value?: unknown }).value === "string",
+          Boolean(field) &&
+          typeof field === "object" &&
+          typeof (field as { value?: unknown }).value === "string",
       ),
       ctx,
       "PHONE",
@@ -490,7 +491,8 @@ function createContactTools(
       },
       async run(args) {
         const parsed = findArgsSchema.safeParse(args);
-        if (!parsed.success) return { error: `Invalid contact search: ${describeIssues(parsed.error)}` };
+        if (!parsed.success)
+          return { error: `Invalid contact search: ${describeIssues(parsed.error)}` };
         if (parsed.data.contactId) {
           try {
             const detail = await getContact(db, userId, parsed.data.contactId);
@@ -529,7 +531,7 @@ function createContactTools(
         name: "propose_create_contact",
         description:
           "Propose creating an address book contact for the user to approve. Nothing is written " +
-          'until approval. Pass displayName (or name), emails as strings, and optional phones, ' +
+          "until approval. Pass displayName (or name), emails as strings, and optional phones, " +
           "organization and notes.",
         parameters: {
           type: "object",
