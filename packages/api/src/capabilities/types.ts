@@ -33,7 +33,7 @@ export type ProposalType = {
   /** Checks and normalizes a payload before chat creates or edits a proposal. */
   prepare?(
     payload: Record<string, unknown>,
-    context: { db: Database; userId: string },
+    context: { db: Database; userId: string; timeZone?: string },
   ): Promise<{ payload: Record<string, unknown> } | { error: string }>;
   /** Safe representation of a proposal for chat tools. Defaults to the full row. */
   modelView?(proposal: Proposal): unknown | Promise<unknown>;

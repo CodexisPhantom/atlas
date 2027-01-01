@@ -33,6 +33,12 @@ const registry = new CapabilityRegistry([
         preview: () => "Edit contact",
         execute: async () => null,
       },
+      {
+        actionType: "create_event",
+        schema: z.object({}).loose(),
+        preview: () => "Create event",
+        execute: async () => null,
+      },
     ],
   },
 ]);
@@ -302,6 +308,50 @@ describe("audit trail", () => {
       "+41 79 555 01 01",
       "First programmer",
       "Rear Admiral",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).toContain("[REDACTED]");
+  });
+
+  test("create_event summaries and fields are redacted on edit", async () => {
+    const before = {
+      accountId: "acc-1",
+      calendarId: "cal-1",
+      summary: "Private board meeting",
+      description: "Discuss the acquisition",
+      location: "Zurich office",
+      attendees: [{ email: "ada@example.ch", name: "Ada Lovelace" }],
+    };
+    const p = await proposal({
+      actionType: "create_event",
+      summary: 'Create event "Private board meeting"',
+      payload: before,
+    });
+    await decide(db, p.id, userId, {
+      event: "edit",
+      summary: 'Create event "New private meeting"',
+      payload: {
+        ...before,
+        summary: "New private meeting",
+        description: "Wrap up the layoffs",
+        location: "Geneva office",
+        attendees: [{ email: "grace@example.ch", name: "Grace Hopper" }],
+      },
+    });
+    const edited = captured.assertAudit({ action: "atlas.PROPOSAL_EDITED" });
+    const serialized = JSON.stringify(edited.changes);
+    for (const secret of [
+      "Private board meeting",
+      "New private meeting",
+      "Discuss the acquisition",
+      "Wrap up the layoffs",
+      "Zurich office",
+      "Geneva office",
+      "ada@example.ch",
+      "grace@example.ch",
+      "Ada Lovelace",
+      "Grace Hopper",
     ]) {
       expect(serialized).not.toContain(secret);
     }

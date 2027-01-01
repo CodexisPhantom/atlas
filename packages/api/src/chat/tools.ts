@@ -1,4 +1,5 @@
 import { proposalStatuses } from "@atlas/db/schema/proposals";
+import { Vault } from "@atlas/privacy";
 import { z } from "zod";
 
 import type { CapabilityRegistry } from "../capabilities/registry";
@@ -11,12 +12,18 @@ import {
   type Proposal,
   UnknownProposalTypeError,
 } from "../approvals/service";
+import { contactMasker } from "../contacts/capability";
 import { prepareEmail } from "../mail/proposal";
 import { hasUnresolvedPlaceholder } from "../mail/instructions";
+import { HEADERS_ONLY, type MailPrivacyConfig } from "../mail/privacy-config";
 
 export type { Tool } from "../capabilities/types";
 
-export type ChatToolContext = ToolContext & { registry: CapabilityRegistry };
+export type ChatToolContext = ToolContext & {
+  registry: CapabilityRegistry;
+  mailPrivacy?: MailPrivacyConfig;
+  vault?: Vault;
+};
 
 /** What the model sees of a proposal. */
 async function view(registry: CapabilityRegistry, proposal: Proposal) {
@@ -57,7 +64,13 @@ export function createChatTools({
   sessionId,
   registry,
   timeZone,
+  mailPrivacy,
+  vault,
 }: ChatToolContext): Tool[] {
+  const masker = contactMasker({
+    privacy: mailPrivacy ?? HEADERS_ONLY,
+    vault: vault ?? new Vault(),
+  });
   const actionTypes = registry.proposalTypes().map((definition) => definition.actionType);
   const actionSchemas = registry.proposalTypes().map((definition) => {
     const schema = z.toJSONSchema(definition.schema);
@@ -69,7 +82,7 @@ export function createChatTools({
   ): Promise<{ payload: Record<string, unknown> } | { error: string }> {
     const definition = registry.proposalType(actionType);
     if (!definition?.prepare) return { payload };
-    return definition.prepare(payload, { db, userId });
+    return definition.prepare(payload, { db, userId, timeZone });
   }
   const core: Tool[] = [
     {
@@ -102,7 +115,7 @@ export function createChatTools({
           if (hasUnresolvedPlaceholder(summary)) {
             return { error: "The summary contains an unresolved placeholder." };
           }
-          const email = await prepareEmail(db, userId, payload);
+          const email = await prepareEmail(db, userId, payload, masker);
           if ("error" in email) return email;
           payload = email.payload;
         } else {
@@ -201,7 +214,7 @@ export function createChatTools({
             return { error: "The summary contains an unresolved placeholder." };
           }
           if (payload) {
-            const email = await prepareEmail(db, userId, payload);
+            const email = await prepareEmail(db, userId, payload, masker);
             if ("error" in email) return email;
             payload = email.payload;
           }

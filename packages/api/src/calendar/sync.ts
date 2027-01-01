@@ -13,6 +13,7 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 import { withCalendarAccount } from "./accounts";
 import {
   calendarErrorMessage,
+  CalDavHttpError,
   type CalDavAttendee,
   type CalDavCalendar,
   type CalDavConnectionConfig,
@@ -73,9 +74,31 @@ const attendeesKey = (attendees: CalDavAttendee[]): string =>
 const externalIdOf = (event: CalDavEvent): string =>
   event.recurrenceId ? `${event.uid}#${event.recurrenceId}` : event.uid;
 
-const supportsEvents = (calendar: CalDavCalendar): boolean =>
+const supportsEvents = (calendar: { supportedComponents: string[] }): boolean =>
   calendar.supportedComponents.length === 0 ||
   calendar.supportedComponents.some((component) => component.trim().toUpperCase() === "VEVENT");
+
+const activeCalendarAccountOps = new Map<string, Promise<void>>();
+
+/** Serializes in-process calendar account operations without holding a DB transaction. */
+async function withCalendarAccountLock<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+  const previous = activeCalendarAccountOps.get(accountId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  activeCalendarAccountOps.set(accountId, tail);
+  await previous;
+  try {
+    return await run();
+  } finally {
+    release();
+    if (activeCalendarAccountOps.get(accountId) === tail) {
+      activeCalendarAccountOps.delete(accountId);
+    }
+  }
+}
 
 const overlaps = (start: Date, end: Date, range: CalendarDateRange): boolean => {
   if (end.getTime() <= start.getTime()) {
@@ -319,9 +342,7 @@ async function syncEventsForCalendar(
   }
   const gone = preserveMissing
     ? []
-    : existing.filter(
-        (row) => !live.has(row.externalId) && overlaps(row.start, row.end, range),
-      );
+    : existing.filter((row) => !live.has(row.externalId) && overlaps(row.start, row.end, range));
   if (gone.length > 0) {
     await db.delete(calEvents).where(
       inArray(
@@ -413,51 +434,32 @@ export async function syncCalendarAccount(
   return outcome.stats;
 }
 
-/**
- * Creates an event over CalDAV and reconciles the created occurrence into the mirror.
- * Callers compose this with approvals when a proposal is approved.
- */
-export async function createCalendarEvent(
+function createdFromEvent(event: CalDavEvent): CreatedCalDavEvent {
+  return { uid: event.uid, resourceHref: event.resourceHref, event };
+}
+
+async function fetchExistingByUid(
+  connector: CalDavConnector,
+  calendarHref: string,
+  uid: string,
+): Promise<CalDavEvent | null> {
+  try {
+    return await connector.fetchEventByUid(calendarHref, uid);
+  } catch {
+    return null;
+  }
+}
+
+async function mirrorCreatedEvent(
   db: Database,
-  key: Uint8Array,
   accountId: string,
-  userId: string,
   calendarId: string,
-  input: NewCalDavEvent,
-  open?: Open,
-): Promise<CreatedCalDavEvent> {
-  const outcome = await db.transaction(async (tx) => {
+  created: CreatedCalDavEvent,
+): Promise<void> {
+  await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`calendar_account:${accountId}`}))`,
     );
-    const [calendar] = await tx
-      .select({ id: calCalendars.id, href: calCalendars.href })
-      .from(calCalendars)
-      .innerJoin(calAccounts, eq(calCalendars.accountId, calAccounts.id))
-      .where(
-        and(
-          eq(calCalendars.id, calendarId),
-          eq(calCalendars.accountId, accountId),
-          eq(calAccounts.userId, userId),
-        ),
-      );
-    if (!calendar) throw new CalendarNotFoundError();
-
-    let created: CreatedCalDavEvent;
-    try {
-      const { result } = await withCalendarAccount(
-        tx,
-        key,
-        accountId,
-        userId,
-        (connector) => connector.createEvent(calendar.href, input),
-        open,
-      );
-      created = result;
-    } catch (error) {
-      return { ok: false as const, error };
-    }
-
     const externalId = externalIdOf(created.event);
     const [existing] = await tx
       .select()
@@ -469,10 +471,76 @@ export async function createCalendarEvent(
     const stats: CalendarSyncStats = { calendars: 0, inserted: 0, updated: 0, deleted: 0 };
     await writeEvent(tx, accountId, calendarId, created.event, existing, attendeeRows, stats);
     await writeSyncState(tx, accountId, calendarId, new Date(), true);
-    return { ok: true as const, result: created };
   });
-  if (!outcome.ok) throw outcome.error;
-  return outcome.result;
+}
+
+/**
+ * Creates an event over CalDAV and reconciles the created occurrence into the mirror.
+ * The network session and mirror write stay outside a DB transaction; a 412, timeout or 5xx
+ * after the PUT checks the server by UID and reconciles the existing event before failing.
+ */
+export async function createCalendarEvent(
+  db: Database,
+  key: Uint8Array,
+  accountId: string,
+  userId: string,
+  calendarId: string,
+  input: NewCalDavEvent,
+  open?: Open,
+): Promise<CreatedCalDavEvent> {
+  return withCalendarAccountLock(accountId, async () => {
+    const [calendar] = await db
+      .select({
+        id: calCalendars.id,
+        href: calCalendars.href,
+        supportedComponents: calCalendars.supportedComponents,
+      })
+      .from(calCalendars)
+      .innerJoin(calAccounts, eq(calCalendars.accountId, calAccounts.id))
+      .where(
+        and(
+          eq(calCalendars.id, calendarId),
+          eq(calCalendars.accountId, accountId),
+          eq(calAccounts.userId, userId),
+        ),
+      );
+    if (!calendar) throw new CalendarNotFoundError();
+    if (!supportsEvents(calendar)) throw new Error("Calendar does not support events.");
+    const uid = input.uid?.trim() || `${crypto.randomUUID()}@atlas`;
+    const desired: NewCalDavEvent = { ...input, uid };
+
+    const { result } = await withCalendarAccount(
+      db,
+      key,
+      accountId,
+      userId,
+      async (connector) => {
+        let created: CreatedCalDavEvent;
+        try {
+          created = await connector.createEvent(calendar.href, desired);
+        } catch (error) {
+          const recoverable =
+            !(error instanceof CalDavHttpError) || error.status === 412 || error.status >= 500;
+          const existing = recoverable
+            ? await fetchExistingByUid(connector, calendar.href, uid)
+            : null;
+          if (!existing) throw error;
+          created = createdFromEvent(existing);
+        }
+        try {
+          await mirrorCreatedEvent(db, accountId, calendarId, created);
+        } catch (error) {
+          const existing = await fetchExistingByUid(connector, calendar.href, uid);
+          if (!existing) throw error;
+          created = createdFromEvent(existing);
+          await mirrorCreatedEvent(db, accountId, calendarId, created);
+        }
+        return created;
+      },
+      open,
+    );
+    return result;
+  });
 }
 
 /** The scheduler tick: syncs every enabled account not waiting for re-auth and due for retry. */

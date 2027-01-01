@@ -166,11 +166,7 @@ export const chatRouter = {
   listMessages: protectedProcedure
     .input(z.object({ sessionId: z.string() }))
     .handler(async ({ context, input }) => {
-      const session = await loadOwnSession(
-        context.db,
-        input.sessionId,
-        context.session.user.id,
-      );
+      const session = await loadOwnSession(context.db, input.sessionId, context.session.user.id);
       const messages = await loadMessages(context.db, input.sessionId);
       const vault = openChatVault(session.id, session.vault, context.encryptionKey);
       return messages.map((message) => ({
@@ -244,11 +240,15 @@ export const chatRouter = {
               sessionId: input.sessionId,
               registry,
               timeZone,
+              mailPrivacy: context.mailPrivacy,
+              vault,
             }),
             async saveAssistant(content, toolResults, rawContent) {
               const nextJson = JSON.stringify(vault.toJSON());
               const changed = nextJson !== savedJson;
-              const sealed = changed ? sealChatVault(session.id, vault, context.encryptionKey) : null;
+              const sealed = changed
+                ? sealChatVault(session.id, vault, context.encryptionKey)
+                : null;
               await db.transaction(async (tx) => {
                 if (sealed !== null) {
                   const [updated] = await tx

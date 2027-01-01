@@ -55,6 +55,7 @@ describe("chat approval tools", () => {
       "draft_mail_reply",
       "edit_proposal",
       "find_contact",
+      "find_free_slots",
       "get_proposal",
       "link_note",
       "list_events",
@@ -63,6 +64,7 @@ describe("chat approval tools", () => {
       "list_tasks",
       "prioritize_task",
       "propose_create_contact",
+      "propose_create_event",
       "propose_delete_contact",
       "propose_edit_contact",
       "propose_note",
@@ -161,7 +163,7 @@ describe("chat email proposals", () => {
       subject: "Friday",
       text: "See you then.",
     });
-    expect(result).toEqual({ error: expect.stringContaining("No contact matches \"Nobody Here\"") });
+    expect(result).toEqual({ error: expect.stringContaining('No contact matches "Nobody Here"') });
   });
 
   test("with several accounts the model has to name one", async () => {

@@ -4,6 +4,7 @@ import {
   addDaysToKey,
   addMonthsToKey,
   calendarDateToInstant,
+  calendarDateTimeToInstant,
   dateKeyToUtcMidnight,
   formatPromptDateTime,
   isSameCalendarDay,
@@ -55,6 +56,51 @@ describe("time zones", () => {
     );
     expect(calendarDateToInstant("2026-11-12", "UTC").toISOString()).toBe(
       "2026-11-12T00:00:00.000Z",
+    );
+  });
+
+  test("converts a local wall-clock time to UTC across offsets and DST", () => {
+    expect(calendarDateTimeToInstant("2026-11-12", 9, 30, "Europe/Zurich").toISOString()).toBe(
+      "2026-11-12T08:30:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-07-01", 9, 30, "Europe/Zurich").toISOString()).toBe(
+      "2026-07-01T07:30:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-03-29", 9, 0, "Europe/Zurich").toISOString()).toBe(
+      "2026-03-29T07:00:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-11-12", 9, 30, "UTC").toISOString()).toBe(
+      "2026-11-12T09:30:00.000Z",
+    );
+  });
+
+  test("resolves DST gaps and folds with the documented policy", () => {
+    // Spring-forward gaps move forward by the gap length.
+    expect(calendarDateTimeToInstant("2026-03-29", 2, 30, "Europe/Zurich").toISOString()).toBe(
+      "2026-03-29T01:30:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-03-08", 2, 30, "America/New_York").toISOString()).toBe(
+      "2026-03-08T07:30:00.000Z",
+    );
+    expect(
+      calendarDateTimeToInstant("2026-10-04", 2, 15, "Australia/Lord_Howe").toISOString(),
+    ).toBe("2026-10-03T15:45:00.000Z");
+    // Fall-back folds pick the earlier occurrence.
+    expect(calendarDateTimeToInstant("2026-10-25", 2, 30, "Europe/Zurich").toISOString()).toBe(
+      "2026-10-25T00:30:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-11-01", 1, 30, "America/New_York").toISOString()).toBe(
+      "2026-11-01T05:30:00.000Z",
+    );
+    expect(
+      calendarDateTimeToInstant("2026-04-05", 1, 45, "Australia/Lord_Howe").toISOString(),
+    ).toBe("2026-04-04T14:45:00.000Z");
+    // Midnight that does not exist stays on its own local date.
+    const havana = calendarDateToInstant("2026-03-08", "America/Havana");
+    expect(havana.toISOString()).toBe("2026-03-08T05:00:00.000Z");
+    expect(toDateKey(havana, "America/Havana")).toBe("2026-03-08");
+    expect(calendarDateTimeToInstant("2026-03-08", 0, 0, "America/Havana").toISOString()).toBe(
+      "2026-03-08T05:00:00.000Z",
     );
   });
 
