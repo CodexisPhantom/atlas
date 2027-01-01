@@ -1,7 +1,8 @@
 /**
  * Hand-written CardDAV fixtures for Infomaniak's SabreDAV server. They follow the
  * CardDAV discovery, PROPFIND, sync-collection REPORT and vCard responses described in
- * RFC 6352 and RFC 6578. Tests run them on a local HTTP server.
+ * RFC 6352 and RFC 6578. They are not recorded from a live server: no live Infomaniak
+ * account was available. Tests run them on a local HTTP server.
  */
 import type { CardProvider } from "@atlas/db/schema/contacts";
 
