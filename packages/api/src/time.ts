@@ -128,16 +128,38 @@ function zonedOffsetMs(utcMs: number, timeZone: string): number {
   );
 }
 
-/** The instant at local midnight of `key` in `timeZone`. */
-export function calendarDateToInstant(key: string, timeZone: string): Date {
+function zonedLocalToInstant(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date {
   const zone = resolveTimeZone(timeZone);
-  const { year, month, day } = dateKeyParts(key);
-  const guess = Date.UTC(year, month - 1, day);
+  const guess = Date.UTC(year, month - 1, day, hour, minute);
   const firstOffset = zonedOffsetMs(guess, zone);
   let actual = guess - firstOffset;
   const secondOffset = zonedOffsetMs(actual, zone);
   if (secondOffset !== firstOffset) actual = guess - secondOffset;
   return new Date(actual);
+}
+
+/** The instant at local midnight of `key` in `timeZone`. */
+export function calendarDateToInstant(key: string, timeZone: string): Date {
+  const { year, month, day } = dateKeyParts(key);
+  return zonedLocalToInstant(year, month, day, 0, 0, timeZone);
+}
+
+/** The instant at a local wall-clock time of `key` in `timeZone`. */
+export function calendarDateTimeToInstant(
+  key: string,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date {
+  const { year, month, day } = dateKeyParts(key);
+  return zonedLocalToInstant(year, month, day, hour, minute, timeZone);
 }
 
 export function isSameCalendarDay(a: Date, b: Date, timeZone: string = DEFAULT_TIME_ZONE): boolean {

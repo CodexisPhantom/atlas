@@ -4,6 +4,7 @@ import {
   addDaysToKey,
   addMonthsToKey,
   calendarDateToInstant,
+  calendarDateTimeToInstant,
   dateKeyToUtcMidnight,
   formatPromptDateTime,
   isSameCalendarDay,
@@ -55,6 +56,21 @@ describe("time zones", () => {
     );
     expect(calendarDateToInstant("2026-11-12", "UTC").toISOString()).toBe(
       "2026-11-12T00:00:00.000Z",
+    );
+  });
+
+  test("converts a local wall-clock time to UTC across offsets and DST", () => {
+    expect(calendarDateTimeToInstant("2026-11-12", 9, 30, "Europe/Zurich").toISOString()).toBe(
+      "2026-11-12T08:30:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-07-01", 9, 30, "Europe/Zurich").toISOString()).toBe(
+      "2026-07-01T07:30:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-03-29", 9, 0, "Europe/Zurich").toISOString()).toBe(
+      "2026-03-29T07:00:00.000Z",
+    );
+    expect(calendarDateTimeToInstant("2026-11-12", 9, 30, "UTC").toISOString()).toBe(
+      "2026-11-12T09:30:00.000Z",
     );
   });
 
