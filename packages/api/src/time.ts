@@ -128,6 +128,14 @@ function zonedOffsetMs(utcMs: number, timeZone: string): number {
   );
 }
 
+const LOCAL_DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Converts a local wall-clock time to an instant. Follows Temporal's "compatible" policy
+ * for DST transitions: a time inside a spring-forward gap moves forward by the gap length
+ * so a day window still starts on its own date, and an ambiguous time inside a fall-back
+ * fold resolves to its earlier occurrence.
+ */
 function zonedLocalToInstant(
   year: number,
   month: number,
@@ -138,11 +146,28 @@ function zonedLocalToInstant(
 ): Date {
   const zone = resolveTimeZone(timeZone);
   const guess = Date.UTC(year, month - 1, day, hour, minute);
-  const firstOffset = zonedOffsetMs(guess, zone);
-  let actual = guess - firstOffset;
-  const secondOffset = zonedOffsetMs(actual, zone);
-  if (secondOffset !== firstOffset) actual = guess - secondOffset;
-  return new Date(actual);
+  const offsets = new Set([
+    zonedOffsetMs(guess - 2 * LOCAL_DAY_MS, zone),
+    zonedOffsetMs(guess + 2 * LOCAL_DAY_MS, zone),
+  ]);
+  const matches: number[] = [];
+  for (const offset of offsets) {
+    const instant = guess - offset;
+    const parts = zonedParts(new Date(instant), zone);
+    if (
+      parts.year === year &&
+      parts.month === month &&
+      parts.day === day &&
+      parts.hour === hour &&
+      parts.minute === minute &&
+      parts.second === 0
+    ) {
+      matches.push(instant);
+    }
+  }
+  if (matches.length > 0) return new Date(Math.min(...matches));
+  const beforeGap = zonedOffsetMs(guess - 2 * LOCAL_DAY_MS, zone);
+  return new Date(guess - beforeGap);
 }
 
 /** The instant at local midnight of `key` in `timeZone`. */
