@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 
 import type { ProposalType } from "../capabilities/types";
-import { resolveRecipientEmail } from "../contacts/manage";
+import { resolveRecipientEmail, type ContactMasker } from "../contacts/manage";
 import { listMailAccounts, MailAccountNotFoundError, withMailAccount } from "./accounts";
 import type { MailConnectionConfig, MailConnector } from "./connector";
 import { hasUnresolvedPlaceholder } from "./instructions";
@@ -29,6 +29,7 @@ export async function prepareEmail(
   db: Database,
   userId: string,
   payload: Record<string, unknown>,
+  mask?: ContactMasker,
 ): Promise<{ payload: Record<string, unknown> } | { error: string }> {
   if (containsPlaceholder(payload)) {
     return { error: "The email payload contains an unresolved placeholder." };
@@ -46,9 +47,13 @@ export async function prepareEmail(
     const addresses = accounts.map((candidate) => candidate.email).join(", ");
     return { error: `Set \`from\` to one of: ${addresses}. Ask the user if it is unclear.` };
   }
-  let completed: Record<string, unknown> = { ...payload, accountId: account.id, from: account.email };
+  let completed: Record<string, unknown> = {
+    ...payload,
+    accountId: account.id,
+    from: account.email,
+  };
   for (const key of ["to", "cc"] as const) {
-    const resolved = await resolveRecipients(db, userId, completed[key]);
+    const resolved = await resolveRecipients(db, userId, completed[key], mask);
     if ("error" in resolved) return { error: resolved.error };
     completed = { ...completed, [key]: resolved.value };
   }
@@ -65,19 +70,21 @@ async function resolveRecipients(
   db: Database,
   userId: string,
   value: unknown,
+  mask?: ContactMasker,
 ): Promise<{ value: unknown } | { error: string }> {
   if (!Array.isArray(value)) return { value };
   const resolved: unknown[] = [];
   for (const entry of value) {
     if (typeof entry === "string" && entry.trim() && !entry.includes("@")) {
-      const contact = await resolveRecipientEmail(db, userId, entry);
+      const contact = await resolveRecipientEmail(db, userId, entry, mask);
       if (contact && "error" in contact) return contact;
       if (contact) {
         resolved.push(contact.email);
         continue;
       }
+      const shown = entry.trim();
       return {
-        error: `No contact matches "${entry.trim()}". Ask the user for the email address.`,
+        error: `No contact matches "${mask ? mask.text(shown) : shown}". Ask the user for the email address.`,
       };
     }
     resolved.push(entry);
@@ -130,7 +137,11 @@ export type MailCapabilityOptions = {
  * proposal id, so even a send repeated after a crash is one message to the receivers.
  * Only the outcome is returned: the body never reaches the result or any log.
  */
-export function sendEmailType({ db, encryptionKey: key, open }: MailCapabilityOptions): ProposalType {
+export function sendEmailType({
+  db,
+  encryptionKey: key,
+  open,
+}: MailCapabilityOptions): ProposalType {
   return {
     actionType: "send_email",
     schema: sendEmailSchema,
