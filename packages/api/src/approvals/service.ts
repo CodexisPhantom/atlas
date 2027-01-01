@@ -229,6 +229,7 @@ export async function decide(
   }
   const noteSummary = current.actionType === "create_note" || current.actionType === "link_note";
   const contactAction = current.actionType.endsWith("_contact");
+  const calendarEvent = current.actionType === "create_event";
   const changes =
     decision.event === "edit"
       ? auditDiff(
@@ -237,9 +238,19 @@ export async function decide(
           {
             redactPaths: [
               ...(auditRedactPreset.paths ?? []),
-              ...(noteSummary || contactAction ? ["summary"] : []),
+              ...(noteSummary || contactAction || calendarEvent ? ["summary"] : []),
               ...(contactAction
                 ? ["payload.before", "payload.before.**", "payload.after", "payload.after.**"]
+                : []),
+              ...(calendarEvent
+                ? [
+                    "payload.summary",
+                    "payload.description",
+                    "payload.location",
+                    "payload.attendees",
+                    "payload.attendees.**",
+                    "result.summary",
+                  ]
                 : []),
               "payload.text",
               "payload.html",
