@@ -83,6 +83,7 @@ export type CalDavFetchResult = {
 export interface CalDavConnector {
   listCalendars(): Promise<CalDavCalendar[]>;
   fetchEvents(calendarHref: string, range: CalendarDateRange): Promise<CalDavFetchResult>;
+  fetchEventByUid(calendarHref: string, uid: string): Promise<CalDavEvent | null>;
   createEvent(calendarHref: string, event: NewCalDavEvent): Promise<CreatedCalDavEvent>;
   close(): Promise<void>;
 }
@@ -247,18 +248,8 @@ function timeZoneOffsetMs(utcMs: number, formatter: Intl.DateTimeFormat): number
   return Date.UTC(year, month - 1, day, hour, minute, second) - utcMs;
 }
 
-function wallClockToUtc(
-  time: ICAL.Time,
-  formatter: Intl.DateTimeFormat,
-): Date {
-  const guess = Date.UTC(
-    time.year,
-    time.month - 1,
-    time.day,
-    time.hour,
-    time.minute,
-    time.second,
-  );
+function wallClockToUtc(time: ICAL.Time, formatter: Intl.DateTimeFormat): Date {
+  const guess = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second);
   const firstOffset = timeZoneOffsetMs(guess, formatter);
   let actual = guess - firstOffset;
   const secondOffset = timeZoneOffsetMs(actual, formatter);
@@ -276,14 +267,7 @@ function timeToDate(time: ICAL.Time, tzid?: string): Date {
   const formatter = tzid ? timeZoneFormatter(tzid) : null;
   if (formatter) return wallClockToUtc(time, formatter);
   return new Date(
-    Date.UTC(
-      time.year,
-      time.month - 1,
-      time.day,
-      time.hour,
-      time.minute,
-      time.second,
-    ),
+    Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second),
   );
 }
 
@@ -396,13 +380,7 @@ function expandEvent(
   if (!masterEvent.isRecurring()) {
     const start = masterEvent.startDate;
     const end = masterEvent.endDate;
-    if (
-      !overlaps(
-        timeToDate(start, master.startTzid),
-        timeToDate(end, master.endTzid),
-        range,
-      )
-    ) {
+    if (!overlaps(timeToDate(start, master.startTzid), timeToDate(end, master.endTzid), range)) {
       return [];
     }
     return [
@@ -458,24 +436,18 @@ function expandResource(
   range: CalendarDateRange,
 ): CalDavEvent[] {
   const component = new ICAL.Component(ICAL.parse(ics));
-  const parsed: ParsedEvent[] = component
-    .getAllSubcomponents("vevent")
-    .map((vevent, index) => {
-      const startTzid =
-        tzidOfProperty(vevent, "dtstart") ?? tzidOfProperty(vevent, "recurrence-id");
-      return {
-        event: new ICAL.Event(vevent),
-        resourceHref,
-        fallbackUid: `${resourceHref}#${index + 1}`,
-        startTzid,
-        endTzid:
-          tzidOfProperty(vevent, "dtend") ??
-          startTzid ??
-          tzidOfProperty(vevent, "recurrence-id"),
-        recurrenceTzid:
-          tzidOfProperty(vevent, "recurrence-id") ?? tzidOfProperty(vevent, "dtstart"),
-      };
-    });
+  const parsed: ParsedEvent[] = component.getAllSubcomponents("vevent").map((vevent, index) => {
+    const startTzid = tzidOfProperty(vevent, "dtstart") ?? tzidOfProperty(vevent, "recurrence-id");
+    return {
+      event: new ICAL.Event(vevent),
+      resourceHref,
+      fallbackUid: `${resourceHref}#${index + 1}`,
+      startTzid,
+      endTzid:
+        tzidOfProperty(vevent, "dtend") ?? startTzid ?? tzidOfProperty(vevent, "recurrence-id"),
+      recurrenceTzid: tzidOfProperty(vevent, "recurrence-id") ?? tzidOfProperty(vevent, "dtstart"),
+    };
+  });
   const groups = new Map<string, ParsedEvent[]>();
   parsed.forEach((entry, index) => {
     const uid = typeof entry.event.uid === "string" ? entry.event.uid.trim() : "";
@@ -500,11 +472,7 @@ function expandResource(
       const start = exception.event.startDate;
       const end = exception.event.endDate;
       if (
-        !overlaps(
-          timeToDate(start, exception.startTzid),
-          timeToDate(end, exception.endTzid),
-          range,
-        )
+        !overlaps(timeToDate(start, exception.startTzid), timeToDate(end, exception.endTzid), range)
       ) {
         continue;
       }
@@ -522,6 +490,43 @@ function expandResource(
       );
     }
   }
+  return events;
+}
+
+function xmlEscape(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function eventsForUid(ics: string, resourceHref: string, uid: string): CalDavEvent[] {
+  const component = new ICAL.Component(ICAL.parse(ics));
+  const events: CalDavEvent[] = [];
+  component.getAllSubcomponents("vevent").forEach((vevent, index) => {
+    const parsed = new ICAL.Event(vevent);
+    if ((parsed.uid ?? "").trim() !== uid) return;
+    const startTzid = tzidOfProperty(vevent, "dtstart") ?? tzidOfProperty(vevent, "recurrence-id");
+    const endTzid =
+      tzidOfProperty(vevent, "dtend") ?? startTzid ?? tzidOfProperty(vevent, "recurrence-id");
+    const recurrenceId =
+      parsed.isRecurrenceException() && parsed.recurrenceId
+        ? isoOf(parsed.recurrenceId, tzidOfProperty(vevent, "recurrence-id") ?? startTzid)
+        : undefined;
+    events.push(
+      toCalDavEvent(parsed, {
+        resourceHref,
+        fallbackUid: `${resourceHref}#${index + 1}`,
+        ...(recurrenceId ? { recurrenceId } : {}),
+        startTime: parsed.startDate,
+        endTime: parsed.endDate,
+        startTzid,
+        endTzid,
+        recurring: parsed.isRecurring() || parsed.isRecurrenceException(),
+      }),
+    );
+  });
   return events;
 }
 
@@ -706,8 +711,7 @@ export async function openCalDavConnector(
   const allowInsecureHttp = config.allowInsecureHttp === true;
   const serverUrl = new URL(config.serverUrl);
   const protocolAllowed =
-    serverUrl.protocol === "https:" ||
-    (allowInsecureHttp && serverUrl.protocol === "http:");
+    serverUrl.protocol === "https:" || (allowInsecureHttp && serverUrl.protocol === "http:");
   if (!protocolAllowed) {
     throw new Error("CalDAV server URL must use https");
   }
@@ -841,9 +845,7 @@ export async function openCalDavConnector(
             error instanceof Error
               ? `${error.name}: ${error.message.replace(/[\r\n]+/g, " ").slice(0, 160)}`
               : "error";
-          console.warn(
-            `CalDAV event resource skipped: ${resourceHref.slice(0, 200)} (${detail})`,
-          );
+          console.warn(`CalDAV event resource skipped: ${resourceHref.slice(0, 200)} (${detail})`);
         }
       }
       events.sort(
@@ -853,6 +855,31 @@ export async function openCalDavConnector(
           (a.recurrenceId ?? "").localeCompare(b.recurrenceId ?? ""),
       );
       return { events, failedResources };
+    },
+
+    async fetchEventByUid(calendarHref, uid) {
+      const calendarUrl = new URL(calendarHref);
+      assertAllowedUrl(calendarUrl, serverOrigin);
+      const query = `<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><d:getetag/><c:calendar-data/></d:prop>
+  <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+    <c:prop-filter name="UID"><c:text-match collation="i;octet">${xmlEscape(uid)}</c:text-match></c:prop-filter>
+  </c:comp-filter></c:comp-filter></c:filter>
+</c:calendar-query>`;
+      const { text } = await request("REPORT", calendarUrl.href, { depth: "1", body: query });
+      for (const item of parseMultistatus(text)) {
+        const data = textOf(item.props["calendar-data"]);
+        if (!data) continue;
+        const resourceHref = resolveHref(item.href, calendarUrl.href, serverOrigin);
+        try {
+          const events = eventsForUid(data, resourceHref, uid);
+          if (events.length > 0) return events[0]!;
+        } catch {
+          // A malformed resource should not hide a matching event elsewhere.
+        }
+      }
+      return null;
     },
 
     async createEvent(calendarHref, input) {
