@@ -1,6 +1,6 @@
 import type { Database } from "@atlas/db";
 import { user } from "@atlas/db/schema/auth";
-import { calCalendars, calEvents } from "@atlas/db/schema/calendar";
+import { calCalendars, calEventAttendees, calEvents } from "@atlas/db/schema/calendar";
 import type { StreamEvent } from "@atlas/ai";
 import { Vault } from "@atlas/privacy";
 import { beforeAll, describe, expect, spyOn, test } from "bun:test";
@@ -12,6 +12,7 @@ import { createChatTools, type Tool } from "../chat/tools";
 import { systemPrompt } from "../routers/chat";
 import { createTestDb } from "../test-db";
 import { createCalendarAccount } from "./accounts";
+import { findFreeSlots } from "./free";
 
 let db: Database;
 let tools: Record<string, Tool>;
@@ -726,5 +727,339 @@ describe("calendar conflict tool", () => {
     });
     expect(events.at(-1)).toEqual({ type: "text", delta: "Conflicts: Déjeuner avec Marie." });
     expect(seen).toHaveLength(2);
+  });
+});
+
+describe("calendar free slot edge cases", () => {
+  const utc = () => toolsFor("UTC");
+  const freeCall = (id: string) => ({ id, name: "find_free_slots", arguments: {} });
+
+  async function insertEvent(values: {
+    id?: string;
+    calendarId?: string;
+    accountId?: string;
+    summary?: string;
+    start: string;
+    end: string;
+    allDay?: boolean;
+    status?: string;
+    transparent?: boolean;
+  }) {
+    const id = values.id ?? crypto.randomUUID();
+    await db.insert(calEvents).values({
+      id,
+      accountId: values.accountId ?? accountId,
+      calendarId: values.calendarId ?? calendarId,
+      externalId: id,
+      uid: id,
+      resourceHref: `https://example.test/${id}.ics`,
+      summary: values.summary ?? "Event",
+      status: values.status ?? "CONFIRMED",
+      start: new Date(values.start),
+      end: new Date(values.end),
+      allDay: values.allDay ?? false,
+      transparent: values.transparent ?? false,
+      recurring: false,
+    });
+    return id;
+  }
+
+  test("includes weekends only when asked", async () => {
+    const weekdays = (await utc().find_free_slots!.run(
+      {
+        start: "2034-05-06",
+        end: "2034-05-09",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "10:00",
+      },
+      freeCall("call-weekdays"),
+    )) as { slots: { start: string }[] };
+    expect(weekdays.slots.map((slot) => slot.start)).toEqual(["2034-05-08T09:00:00.000Z"]);
+
+    const all = (await utc().find_free_slots!.run(
+      {
+        start: "2034-05-06",
+        end: "2034-05-09",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "10:00",
+        includeWeekends: true,
+      },
+      freeCall("call-weekends"),
+    )) as { slots: { start: string }[] };
+    expect(all.slots.map((slot) => slot.start)).toEqual([
+      "2034-05-06T09:00:00.000Z",
+      "2034-05-07T09:00:00.000Z",
+      "2034-05-08T09:00:00.000Z",
+    ]);
+  });
+
+  test("cancelled and declined events do not block slots", async () => {
+    await insertEvent({
+      start: "2034-06-01T08:00:00Z",
+      end: "2034-06-01T11:00:00Z",
+      status: "CANCELLED",
+    });
+    const declinedId = await insertEvent({
+      start: "2034-06-01T08:00:00Z",
+      end: "2034-06-01T11:00:00Z",
+    });
+    await db.insert(calEventAttendees).values({
+      eventId: declinedId,
+      email: "ada@ik.me",
+      name: "Ada",
+      role: "REQ-PARTICIPANT",
+      status: "DECLINED",
+    });
+    const result = (await utc().find_free_slots!.run(
+      {
+        start: "2034-06-01",
+        end: "2034-06-02",
+        durationMinutes: 60,
+        dayStart: "09:00",
+        dayEnd: "11:00",
+      },
+      freeCall("call-nonblocking"),
+    )) as { slots: { start: string; end: string }[] };
+    expect(result.slots).toEqual([
+      { start: "2034-06-01T09:00:00.000Z", end: "2034-06-01T10:00:00.000Z" },
+    ]);
+  });
+
+  test("a multi-day all-day event blocks every date it covers", async () => {
+    await insertEvent({
+      start: "2034-06-05T00:00:00Z",
+      end: "2034-06-07T00:00:00Z",
+      allDay: true,
+      summary: "Multi-day offsite",
+    });
+    const result = (await utc().find_free_slots!.run(
+      {
+        start: "2034-06-05",
+        end: "2034-06-08",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "10:00",
+      },
+      freeCall("call-multiday"),
+    )) as { slots: { start: string }[] };
+    expect(result.slots.map((slot) => slot.start)).toEqual(["2034-06-07T09:00:00.000Z"]);
+  });
+
+  test("overlapping busy events block their union and zero-duration events block their minute", async () => {
+    await insertEvent({ start: "2034-06-12T10:00:00Z", end: "2034-06-12T11:00:00Z" });
+    await insertEvent({ start: "2034-06-12T10:30:00Z", end: "2034-06-12T11:30:00Z" });
+    const overlap = (await utc().find_free_slots!.run(
+      {
+        start: "2034-06-12",
+        end: "2034-06-13",
+        durationMinutes: 60,
+        dayStart: "09:00",
+        dayEnd: "12:00",
+      },
+      freeCall("call-overlap"),
+    )) as { slots: { start: string; end: string }[] };
+    expect(overlap.slots).toEqual([
+      { start: "2034-06-12T09:00:00.000Z", end: "2034-06-12T10:00:00.000Z" },
+    ]);
+
+    await insertEvent({ start: "2034-06-13T10:00:00Z", end: "2034-06-13T10:00:00Z" });
+    const zero = (await utc().find_free_slots!.run(
+      {
+        start: "2034-06-13",
+        end: "2034-06-14",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "11:00",
+      },
+      freeCall("call-zero"),
+    )) as { slots: { start: string; end: string }[] };
+    expect(zero.slots).toEqual([
+      { start: "2034-06-13T09:00:00.000Z", end: "2034-06-13T09:30:00.000Z" },
+      { start: "2034-06-13T10:01:00.000Z", end: "2034-06-13T10:31:00.000Z" },
+    ]);
+  });
+
+  test("uses the DST gap and fold policy for day windows", async () => {
+    const newYork = (await toolsFor("America/New_York").find_free_slots!.run(
+      {
+        start: "2026-11-01",
+        end: "2026-11-02",
+        durationMinutes: 30,
+        dayStart: "01:00",
+        dayEnd: "02:00",
+        includeWeekends: true,
+      },
+      freeCall("call-dst-fold"),
+    )) as { slots: { start: string }[] };
+    expect(newYork.slots[0]?.start).toBe("2026-11-01T05:00:00.000Z");
+
+    const zurich = (await toolsFor("Europe/Zurich").find_free_slots!.run(
+      {
+        start: "2026-03-29",
+        end: "2026-03-30",
+        durationMinutes: 30,
+        dayStart: "02:30",
+        dayEnd: "04:00",
+        includeWeekends: true,
+      },
+      freeCall("call-dst-gap"),
+    )) as { slots: { start: string; end: string }[] };
+    expect(zurich.slots).toEqual([
+      { start: "2026-03-29T01:30:00.000Z", end: "2026-03-29T02:00:00.000Z" },
+    ]);
+
+    const havana = (await toolsFor("America/Havana").find_free_slots!.run(
+      {
+        start: "2026-03-08",
+        end: "2026-03-09",
+        durationMinutes: 30,
+        dayStart: "00:30",
+        dayEnd: "02:00",
+        includeWeekends: true,
+      },
+      freeCall("call-dst-midnight"),
+    )) as { slots: { start: string }[] };
+    expect(havana.slots[0]?.start).toBe("2026-03-08T05:30:00.000Z");
+  });
+
+  test("rejects booleans, null, floats, strings and NaN for duration and limit", async () => {
+    const base = { start: "2034-05-08", end: "2034-05-09", durationMinutes: 30 };
+    const cases: Record<string, unknown>[] = [
+      { durationMinutes: true },
+      { durationMinutes: null },
+      { durationMinutes: 30.5 },
+      { durationMinutes: Number.NaN },
+      { durationMinutes: "30" },
+      { limit: true },
+      { limit: null },
+      { limit: 1.5 },
+      { limit: 0 },
+      { limit: 51 },
+      { limit: Number.NaN },
+    ];
+    for (const [index, overrides] of cases.entries()) {
+      const result = await utc().find_free_slots!.run(
+        { ...base, ...overrides },
+        freeCall(`call-invalid-${index}`),
+      );
+      expect(result).toEqual({ error: expect.stringContaining("Invalid slot search") });
+    }
+  });
+
+  test("reports empty and oversized ranges without building millions of keys", async () => {
+    const empty = await utc().find_free_slots!.run(
+      { start: "2034-05-08", end: "2034-05-08", durationMinutes: 30 },
+      freeCall("call-empty"),
+    );
+    expect(empty).toEqual({ error: expect.stringContaining("end must be after start") });
+
+    const huge = await utc().find_free_slots!.run(
+      { start: "2020-01-01", end: "2999-12-31", durationMinutes: 30 },
+      freeCall("call-huge"),
+    );
+    expect(huge).toEqual({ error: expect.stringContaining("at most 366 days") });
+  });
+
+  test("keeps date keys consistent with the requested time zone", async () => {
+    const result = await findFreeSlots(
+      db,
+      userId,
+      {
+        start: new Date("2026-11-12T23:30:00Z"),
+        end: new Date("2026-11-13T23:30:00Z"),
+        startDate: "2026-11-12",
+        endDate: "2026-11-13",
+        timeZone: "UTC",
+      },
+      { durationMinutes: 30, dayStart: "08:00", dayEnd: "09:00", timeZone: "Europe/Zurich" },
+    );
+    if ("error" in result) throw new Error(result.error);
+    expect(result.slots).toEqual([
+      { start: "2026-11-13T07:00:00.000Z", end: "2026-11-13T07:30:00.000Z" },
+    ]);
+  });
+
+  test("warns when more events overlap than one query returns", async () => {
+    const rows = Array.from({ length: 501 }, (_, index) => {
+      const id = crypto.randomUUID();
+      return {
+        id,
+        accountId,
+        calendarId,
+        externalId: id,
+        uid: id,
+        resourceHref: `https://example.test/free-many-${index}.ics`,
+        summary: `Busy ${index}`,
+        status: "CONFIRMED",
+        start: new Date("2034-07-03T09:00:00Z"),
+        end: new Date("2034-07-03T09:01:00Z"),
+        allDay: false,
+        recurring: false,
+      };
+    });
+    await db.insert(calEvents).values(rows);
+    const result = (await utc().find_free_slots!.run(
+      {
+        start: "2034-07-03",
+        end: "2034-07-04",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "10:00",
+      },
+      freeCall("call-many-events"),
+    )) as { slots: unknown[]; warning?: string };
+    expect(result.warning).toContain("More events overlap");
+  });
+
+  test("keeps another user's events out of free slot results", async () => {
+    const otherUser = "u-free-other";
+    await db.insert(user).values({ id: otherUser, name: "Other", email: "other@test.dev" });
+    const otherAccount = await createCalendarAccount(db, key, {
+      userId: otherUser,
+      provider: "infomaniak",
+      email: "other@ik.me",
+      username: "EF34567",
+      password: "password",
+    });
+    const [otherCalendar] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: otherAccount.id,
+        href: "https://sync.infomaniak.com/calendars/EF34567/primary/",
+        name: "Other",
+        supportedComponents: ["VEVENT"],
+      })
+      .returning();
+    await insertEvent({
+      accountId: otherAccount.id,
+      calendarId: otherCalendar!.id,
+      start: "2034-08-01T09:00:00Z",
+      end: "2034-08-01T10:00:00Z",
+    });
+    const own = (await utc().find_free_slots!.run(
+      {
+        start: "2034-08-01",
+        end: "2034-08-02",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "10:00",
+      },
+      freeCall("call-isolation-own"),
+    )) as { slots: { start: string }[] };
+    expect(own.slots[0]?.start).toBe("2034-08-01T09:00:00.000Z");
+
+    const other = (await toolsFor("UTC", otherUser).find_free_slots!.run(
+      {
+        start: "2034-08-01",
+        end: "2034-08-02",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "10:00",
+      },
+      freeCall("call-isolation-other"),
+    )) as { slots: unknown[] };
+    expect(other.slots).toEqual([]);
   });
 });

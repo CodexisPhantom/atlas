@@ -3,6 +3,7 @@ import type { Database } from "@atlas/db";
 import {
   addDaysToKey,
   calendarDateTimeToInstant,
+  dateKeyToUtcMidnight,
   dayOfWeekOfKey,
   resolveTimeZone,
   toDateKey,
@@ -61,15 +62,12 @@ function parseClock(value: string | undefined, fallback: string): Clock | null {
 
 const minutesOf = (clock: Clock) => clock.hour * 60 + clock.minute;
 
-function dateKeysInRange(range: CalendarEventRange, timeZone: string): string[] {
-  const startDate = range.startDate ?? toDateKey(range.start, timeZone);
-  const endDate =
-    range.endDate ?? addDaysToKey(toDateKey(new Date(range.end.getTime() - 1), timeZone), 1);
-  const keys: string[] = [];
-  for (let key = startDate; key < endDate; key = addDaysToKey(key, 1)) {
-    keys.push(key);
-  }
-  return keys;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function daysBetweenKeys(startDate: string, endDate: string): number {
+  return Math.round(
+    (dateKeyToUtcMidnight(endDate).getTime() - dateKeyToUtcMidnight(startDate).getTime()) / DAY_MS,
+  );
 }
 
 function blockAllDayDates(events: CalendarEventSummary[], timeZone: string): Set<string> {
@@ -151,18 +149,28 @@ export async function findFreeSlots(
   if (minutesOf(dayEnd) <= minutesOf(dayStart)) {
     return { error: "dayEnd must be after dayStart" };
   }
-  const limit = Math.min(
-    Math.max(options.limit ?? DEFAULT_FREE_SLOT_LIMIT, 1),
-    MAX_FREE_SLOT_LIMIT,
-  );
+  if (
+    options.limit !== undefined &&
+    (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > MAX_FREE_SLOT_LIMIT)
+  ) {
+    return { error: `limit must be a whole number from 1 to ${MAX_FREE_SLOT_LIMIT}` };
+  }
+  const limit = options.limit ?? DEFAULT_FREE_SLOT_LIMIT;
   const timeZone = resolveTimeZone(options.timeZone ?? range.timeZone);
-  const keys = dateKeysInRange(range, timeZone);
-  if (keys.length === 0) return { error: "The period is empty" };
-  if (keys.length > MAX_FREE_SLOT_DAYS) {
+  const startDate = toDateKey(range.start, timeZone);
+  const endDate = addDaysToKey(toDateKey(new Date(range.end.getTime() - 1), timeZone), 1);
+  const dayCount = daysBetweenKeys(startDate, endDate);
+  if (dayCount <= 0) return { error: "The period is empty" };
+  if (dayCount > MAX_FREE_SLOT_DAYS) {
     return { error: `The period must cover at most ${MAX_FREE_SLOT_DAYS} days` };
   }
+  const keys: string[] = [];
+  for (let key = startDate; key < endDate; key = addDaysToKey(key, 1)) {
+    keys.push(key);
+  }
+  const queryRange: CalendarEventRange = { ...range, startDate, endDate, timeZone };
 
-  const { events, truncated: eventsTruncated } = await listCalendarEvents(db, userId, range, {
+  const { events, truncated: eventsTruncated } = await listCalendarEvents(db, userId, queryRange, {
     limit: DEFAULT_CALENDAR_EVENT_LIMIT,
     includeNotes: false,
     excludeNonBlocking: true,

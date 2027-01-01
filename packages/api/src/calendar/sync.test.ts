@@ -12,7 +12,7 @@ import { eq, inArray } from "drizzle-orm";
 
 import { createTestDb } from "../test-db";
 import { createCalendarAccount, setCalendarEnabled } from "./accounts";
-import { openCalDavConnector, type CalDavConnectionConfig } from "./connector";
+import { CalDavHttpError, openCalDavConnector, type CalDavConnectionConfig } from "./connector";
 import {
   caldavCredentials,
   cloneCalDavFixture,
@@ -358,7 +358,6 @@ describe("scheduled calendar sync", () => {
   });
 });
 
-
 describe("calendar sync concurrency and safeguards", () => {
   test("concurrent syncs of the same account serialize and stay idempotent", async () => {
     const { account, sync } = await setup();
@@ -412,11 +411,15 @@ describe("calendar sync concurrency and safeguards", () => {
 
       expect(await sync()).toEqual({ calendars: 2, inserted: 0, updated: 0, deleted: 0 });
       expect(await eventsOf(account.id)).toHaveLength(6);
-      expect((await eventsOf(account.id)).some((event) => event.uid === "offsite@example.ch")).toBe(true);
+      expect((await eventsOf(account.id)).some((event) => event.uid === "offsite@example.ch")).toBe(
+        true,
+      );
 
       lunch.ics = originalIcs;
       expect(await sync()).toEqual({ calendars: 2, inserted: 0, updated: 0, deleted: 1 });
-      expect((await eventsOf(account.id)).some((event) => event.uid === "offsite@example.ch")).toBe(false);
+      expect((await eventsOf(account.id)).some((event) => event.uid === "offsite@example.ch")).toBe(
+        false,
+      );
     } finally {
       warn.mockRestore();
     }
@@ -485,5 +488,232 @@ describe("calendar sync concurrency and safeguards", () => {
     const primary = fixture.calendars.find((calendar) => calendar.href.endsWith("/primary/"))!;
     primary.supportedComponents = ["vevent"];
     expect(await sync()).toEqual({ calendars: 2, inserted: 6, updated: 0, deleted: 0 });
+  });
+
+  test("a 412 on create fetches the existing event by UID and reconciles it", async () => {
+    const { account, open, sync, server } = await setup();
+    await sync();
+    const primary = (await calendarsOf(account.id)).find((calendar) =>
+      calendar.href.endsWith("/primary/"),
+    )!;
+    const input = {
+      uid: "reconcile-412@example.ch",
+      start: "2026-11-19T09:00:00Z",
+      end: "2026-11-19T09:45:00Z",
+    };
+    const first = await createCalendarEvent(
+      db,
+      key,
+      account.id,
+      userId,
+      primary.id,
+      { ...input, summary: "First" },
+      open,
+    );
+    const second = await createCalendarEvent(
+      db,
+      key,
+      account.id,
+      userId,
+      primary.id,
+      { ...input, summary: "Second" },
+      open,
+    );
+    expect(second.uid).toBe(first.uid);
+    expect(second.event.summary).toBe("First");
+    expect(server.created).toHaveLength(1);
+    expect(
+      server.requests.some(
+        (request) =>
+          request.method === "REPORT" && request.body?.includes("reconcile-412@example.ch"),
+      ),
+    ).toBe(true);
+    const rows = (await eventsOf(account.id)).filter(
+      (event) => event.uid === "reconcile-412@example.ch",
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.summary).toBe("First");
+  });
+
+  test("an uncertain post-PUT timeout or 5xx reconciles the existing event", async () => {
+    const { account, open, sync, server } = await setup();
+    await sync();
+    const primary = (await calendarsOf(account.id)).find((calendar) =>
+      calendar.href.endsWith("/primary/"),
+    )!;
+    const flakyOpen = async (config: CalDavConnectionConfig) => {
+      const connector = await open(config);
+      return {
+        listCalendars: () => connector.listCalendars(),
+        fetchEvents: (href: string, range: { start: Date; end: Date }) =>
+          connector.fetchEvents(href, range),
+        fetchEventByUid: (href: string, uid: string) => connector.fetchEventByUid(href, uid),
+        createEvent: async (href: string, event: Parameters<typeof connector.createEvent>[1]) => {
+          await connector.createEvent(href, event);
+          throw new CalDavHttpError(504, "Gateway Timeout");
+        },
+        close: () => connector.close(),
+      };
+    };
+    const created = await createCalendarEvent(
+      db,
+      key,
+      account.id,
+      userId,
+      primary.id,
+      {
+        uid: "uncertain-post-put@example.ch",
+        summary: "Uncertain",
+        start: "2026-11-19T09:00:00Z",
+        end: "2026-11-19T09:45:00Z",
+      },
+      flakyOpen,
+    );
+    expect(created.event.summary).toBe("Uncertain");
+    expect(server.created).toHaveLength(1);
+    expect(
+      (await eventsOf(account.id)).filter((event) => event.uid === "uncertain-post-put@example.ch"),
+    ).toHaveLength(1);
+  });
+
+  test("a failed PUT that never stored an event still reports failure", async () => {
+    const { account, open, sync } = await setup();
+    await sync();
+    const primary = (await calendarsOf(account.id)).find((calendar) =>
+      calendar.href.endsWith("/primary/"),
+    )!;
+    const failingOpen = async (config: CalDavConnectionConfig) => {
+      const connector = await open(config);
+      return {
+        listCalendars: () => connector.listCalendars(),
+        fetchEvents: (href: string, range: { start: Date; end: Date }) =>
+          connector.fetchEvents(href, range),
+        fetchEventByUid: (href: string, uid: string) => connector.fetchEventByUid(href, uid),
+        createEvent: async () => {
+          throw new CalDavHttpError(503, "Service Unavailable");
+        },
+        close: () => connector.close(),
+      };
+    };
+    await expect(
+      createCalendarEvent(
+        db,
+        key,
+        account.id,
+        userId,
+        primary.id,
+        {
+          uid: "never-stored@example.ch",
+          summary: "Never stored",
+          start: "2026-11-19T09:00:00Z",
+          end: "2026-11-19T09:45:00Z",
+        },
+        failingOpen,
+      ),
+    ).rejects.toThrow(/503/);
+    expect(
+      (await eventsOf(account.id)).some((event) => event.uid === "never-stored@example.ch"),
+    ).toBe(false);
+  });
+
+  test("a mirror write failure after PUT reconciles and retries the write", async () => {
+    const { account, open, sync, server } = await setup();
+    await sync();
+    const primary = (await calendarsOf(account.id)).find((calendar) =>
+      calendar.href.endsWith("/primary/"),
+    )!;
+    let failures = 1;
+    type TransactionCallback = Parameters<typeof db.transaction>[0];
+    const flakyDb = new Proxy(db, {
+      get(target, property) {
+        if (property === "transaction") {
+          return async (callback: TransactionCallback) => {
+            if (failures > 0) {
+              failures--;
+              throw new Error("mirror write failed");
+            }
+            return target.transaction(callback);
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as Database;
+    const created = await createCalendarEvent(
+      flakyDb,
+      key,
+      account.id,
+      userId,
+      primary.id,
+      {
+        uid: "mirror-retry@example.ch",
+        summary: "Mirror retry",
+        start: "2026-11-19T09:00:00Z",
+        end: "2026-11-19T09:45:00Z",
+      },
+      open,
+    );
+    expect(created.uid).toBe("mirror-retry@example.ch");
+    expect(server.created).toHaveLength(1);
+    expect(
+      (await eventsOf(account.id)).filter((event) => event.uid === "mirror-retry@example.ch"),
+    ).toHaveLength(1);
+  });
+
+  test("concurrent creates with the same UID serialize into one mirrored event", async () => {
+    const { account, open, sync, server } = await setup();
+    await sync();
+    const primary = (await calendarsOf(account.id)).find((calendar) =>
+      calendar.href.endsWith("/primary/"),
+    )!;
+    const input = {
+      uid: "concurrent-create@example.ch",
+      summary: "Concurrent",
+      start: "2026-11-19T09:00:00Z",
+      end: "2026-11-19T09:45:00Z",
+    };
+    const results = await Promise.all([
+      createCalendarEvent(db, key, account.id, userId, primary.id, input, open),
+      createCalendarEvent(db, key, account.id, userId, primary.id, input, open),
+    ]);
+    expect(results.map((created) => created.uid)).toEqual([
+      "concurrent-create@example.ch",
+      "concurrent-create@example.ch",
+    ]);
+    expect(server.created).toHaveLength(1);
+    expect(
+      (await eventsOf(account.id)).filter((event) => event.uid === "concurrent-create@example.ch"),
+    ).toHaveLength(1);
+  });
+
+  test("refuses to create an event on a VTODO-only calendar", async () => {
+    const { account, open, sync, server } = await setup();
+    await sync();
+    const [vtodo] = await db
+      .insert(calCalendars)
+      .values({
+        accountId: account.id,
+        href: "https://sync.infomaniak.com/calendars/AB12345/tasks/",
+        name: "Tasks",
+        supportedComponents: ["VTODO"],
+      })
+      .returning();
+    await expect(
+      createCalendarEvent(
+        db,
+        key,
+        account.id,
+        userId,
+        vtodo!.id,
+        {
+          uid: "task@example.ch",
+          summary: "Task",
+          start: "2026-11-19T09:00:00Z",
+          end: "2026-11-19T09:45:00Z",
+        },
+        open,
+      ),
+    ).rejects.toThrow(/does not support events/);
+    expect(server.requests.some((request) => request.method === "PUT")).toBe(false);
   });
 });

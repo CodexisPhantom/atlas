@@ -31,6 +31,15 @@
 		phones?: ContactField[];
 		notes?: string | null;
 	};
+	type CreateEvent = {
+		summary?: string;
+		start?: string;
+		end?: string;
+		allDay?: boolean;
+		location?: string;
+		attendees?: unknown;
+		description?: string;
+	};
 	const list = (value: unknown) =>
 		(Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : []).map(String);
 	const snapshot = (value: unknown): ContactSnapshot | null =>
@@ -56,6 +65,42 @@
 				.filter(Boolean)
 				.join(', ') || 'none'
 		);
+	};
+	const eventAttendees = (value: unknown): string[] => {
+		const entries = Array.isArray(value)
+			? value
+			: typeof value === 'string' && value.trim()
+				? value.split(',').map((item) => item.trim())
+				: [];
+		return entries
+			.map((entry) => {
+				if (typeof entry === 'string') return entry.trim();
+				if (!entry || typeof entry !== 'object') return '';
+				const record = entry as { email?: unknown; name?: unknown };
+				const name = textOf(record.name).trim();
+				const email = textOf(record.email).trim();
+				if (name && email) return `${name} <${email}>`;
+				return email || name;
+			})
+			.filter(Boolean);
+	};
+	const hasEventAttendees = (payload: Record<string, unknown>) =>
+		eventAttendees((payload as CreateEvent).attendees).length > 0;
+	const formatEventDate = (value: unknown, allDay: boolean): string => {
+		const raw = textOf(value).trim();
+		if (!raw) return 'Not set';
+		const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+		if (allDay && dateOnly) {
+			const date = new Date(Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])));
+			return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(date);
+		}
+		if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+			const date = new Date(`${raw}T00:00:00Z`);
+			return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(date);
+		}
+		const date = new Date(raw);
+		if (Number.isNaN(date.getTime())) return raw;
+		return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 	};
 	const contactLines = (contact: ContactSnapshot): [string, string][] => [
 		['Name', textOf(contact.displayName) || 'none'],
@@ -147,7 +192,9 @@
 		create_contact: 'Create contact',
 		edit_contact: 'Edit contact',
 		delete_contact: 'Delete contact',
-		create_event: 'Create event'
+		create_event: 'Create event',
+		create_note: 'Create note',
+		link_note: 'Link note'
 	};
 	const actionLabel = (actionType: string) =>
 		actionLabels[actionType] ?? actionType.replaceAll('_', ' ');
@@ -181,7 +228,11 @@
 	}
 
 	function onApproveClick(proposal: Proposal) {
-		if (proposal.actionType === 'send_email' || proposal.actionType === 'delete_contact') {
+		if (
+			proposal.actionType === 'send_email' ||
+			proposal.actionType === 'delete_contact' ||
+			(proposal.actionType === 'create_event' && hasEventAttendees(proposal.payload))
+		) {
 			approving = {
 				id: proposal.id,
 				updatedAt: proposal.updatedAt,
@@ -191,6 +242,7 @@
 	}
 
 	const approvingDeleteContact = $derived(approving?.actionType === 'delete_contact');
+	const approvingCreateEvent = $derived(approving?.actionType === 'create_event');
 
 	function confirmApprove() {
 		const proposal = approving;
@@ -345,6 +397,34 @@
 				{:else if proposal.preview}
 					<p class="whitespace-pre-wrap rounded-lg border bg-muted/40 px-3 py-2 text-sm">{proposal.preview}</p>
 				{/if}
+			{:else if proposal.actionType === 'create_event'}
+				{@const event = proposal.payload as CreateEvent}
+				{@const allDay = event.allDay === true}
+				{@const attendees = eventAttendees(event.attendees)}
+				{@const location = textOf(event.location).trim()}
+				{@const description = textOf(event.description).trim()}
+				<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+					<dt class="text-muted-foreground">Summary</dt>
+					<dd class="font-medium">{textOf(event.summary).trim() || 'Untitled event'}</dd>
+					<dt class="text-muted-foreground">All day</dt>
+					<dd>{allDay ? 'Yes' : 'No'}</dd>
+					<dt class="text-muted-foreground">Start</dt>
+					<dd>{formatEventDate(event.start, allDay)}</dd>
+					<dt class="text-muted-foreground">End</dt>
+					<dd>{formatEventDate(event.end, allDay)}</dd>
+					{#if location}
+						<dt class="text-muted-foreground">Location</dt>
+						<dd class="break-all">{location}</dd>
+					{/if}
+					{#if attendees.length}
+						<dt class="text-muted-foreground">Attendees</dt>
+						<dd class="break-all">{attendees.join(', ')}</dd>
+					{/if}
+					{#if description}
+						<dt class="text-muted-foreground">Description</dt>
+						<dd class="wrap-break-word whitespace-pre-wrap">{description}</dd>
+					{/if}
+				</dl>
 			{:else}
 				{@const json = JSON.stringify(proposal.payload, null, 2)}
 				{#if proposal.preview}
@@ -518,10 +598,16 @@
 
 <ConfirmDialog
 	bind:open={() => approving !== null, (isOpen) => !isOpen && (approving = null)}
-	title={approvingDeleteContact ? 'Delete this contact?' : 'Send this email?'}
+	title={approvingDeleteContact
+		? 'Delete this contact?'
+		: approvingCreateEvent
+			? 'Create this event?'
+			: 'Send this email?'}
 	description={approvingDeleteContact
 		? 'Approving removes the address book entry from the provider. Mail history stays.'
-		: 'Approving sends the message immediately. Sending cannot be undone.'}
-	confirmLabel={approvingDeleteContact ? 'Delete contact' : 'Send email'}
+		: approvingCreateEvent
+			? 'Approving adds the event to the calendar and invites the attendees.'
+			: 'Approving sends the message immediately. Sending cannot be undone.'}
+	confirmLabel={approvingDeleteContact ? 'Delete contact' : approvingCreateEvent ? 'Create event' : 'Send email'}
 	onconfirm={confirmApprove}
 />

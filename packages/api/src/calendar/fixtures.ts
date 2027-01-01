@@ -232,6 +232,24 @@ function parseCalDavUtc(value: string): Date | null {
   );
 }
 
+function reportUid(body: string): string | null {
+  const match = /<c:prop-filter name="UID">[\s\S]*?<c:text-match[^>]*>([^<]*)<\/c:text-match>/.exec(
+    body,
+  );
+  return match ? match[1]! : null;
+}
+
+function icsHasUid(ics: string, uid: string): boolean {
+  try {
+    const component = new ICAL.Component(ICAL.parse(ics));
+    return component
+      .getAllSubcomponents("vevent")
+      .some((vevent) => (new ICAL.Event(vevent).uid ?? "").trim() === uid);
+  } catch {
+    return false;
+  }
+}
+
 function reportTimeRange(body: string): TimeRange | null {
   const range = /<c:time-range\s+start="([^"]+)"\s+end="([^"]+)"/.exec(body);
   if (!range) return null;
@@ -256,9 +274,7 @@ function icsOverlapsRange(ics: string, range: TimeRange): boolean {
     // Invalid resources are still returned, so the client can test parse-error handling.
     return true;
   }
-  const events = component
-    .getAllSubcomponents("vevent")
-    .map((vevent) => new ICAL.Event(vevent));
+  const events = component.getAllSubcomponents("vevent").map((vevent) => new ICAL.Event(vevent));
   const toDate = (time: ICAL.Time) => new Date(time.toUnixTime() * 1000);
   for (const event of events) {
     if (!event.isRecurrenceException()) continue;
@@ -384,10 +400,13 @@ export function startFakeCalDav(
       if (!body.includes("calendar-query") || !body.includes("calendar-data")) {
         return new Response("Bad REPORT", { status: 400 });
       }
+      const uid = reportUid(body);
       const range = reportTimeRange(body);
-      const matching = range
-        ? calendar.events.filter((event) => icsOverlapsRange(event.ics, range))
-        : calendar.events;
+      const matching = uid
+        ? calendar.events.filter((event) => icsHasUid(event.ics, uid))
+        : range
+          ? calendar.events.filter((event) => icsOverlapsRange(event.ics, range))
+          : calendar.events;
       return xmlResponse(
         multistatus(
           matching.map((event) =>

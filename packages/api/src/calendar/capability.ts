@@ -5,7 +5,6 @@ import { z } from "zod";
 import { createProposal } from "../approvals/service";
 import type { Capability } from "../capabilities/types";
 import { HEADERS_ONLY, type MailPrivacyConfig } from "../mail/privacy-config";
-import { maskOptions } from "../mail/triage";
 import { resolveTimeZone } from "../time";
 import { findCalendarConflicts, type CalendarConflictReport } from "./conflicts";
 import type { CalDavConnectionConfig, CalDavConnector } from "./connector";
@@ -16,14 +15,20 @@ import {
   type CalendarEventList,
   type CalendarEventSummary,
 } from "./events";
-import { DEFAULT_FREE_SLOT_DAY_END, DEFAULT_FREE_SLOT_DAY_START, findFreeSlots } from "./free";
-import { maskNullable, maskText, type CalendarMaskContext } from "./mask";
 import {
-  createEventProposalView,
-  createEventType,
-  prepareCreateEvent,
-  proposeEventArgsSchema,
-} from "./proposal";
+  DEFAULT_FREE_SLOT_DAY_END,
+  DEFAULT_FREE_SLOT_DAY_START,
+  findFreeSlots,
+  MAX_FREE_SLOT_DURATION_MINUTES,
+  MAX_FREE_SLOT_LIMIT,
+} from "./free";
+import {
+  createCalendarMaskContext,
+  maskNullable,
+  maskText,
+  type CalendarMaskContext,
+} from "./mask";
+import { createEventProposalView, createEventType, prepareCreateEvent } from "./proposal";
 import { calendarSyncWindow } from "./sync";
 
 export const CALENDAR_UNTRUSTED_RULES =
@@ -87,11 +92,11 @@ const periodParameters = {
 const freeSlotsArgsSchema = z.object({
   start: z.string().trim().min(1).max(64),
   end: z.string().trim().min(1).max(64),
-  durationMinutes: z.coerce.number(),
+  durationMinutes: z.number().int().min(1).max(MAX_FREE_SLOT_DURATION_MINUTES),
   dayStart: z.string().trim().max(10).optional(),
   dayEnd: z.string().trim().max(10).optional(),
   includeWeekends: z.boolean().optional(),
-  limit: z.coerce.number().optional(),
+  limit: z.number().int().min(1).max(MAX_FREE_SLOT_LIMIT).optional(),
 });
 
 function describeIssues(error: z.ZodError): string {
@@ -112,7 +117,7 @@ export type CalendarCapabilityOptions = {
 export function createCalendarCapability(options: CalendarCapabilityOptions): Capability {
   const vault = options.vault ?? new Vault();
   const privacy = options.mailPrivacy ?? HEADERS_ONLY;
-  const ctx: CalendarMaskContext = { options: { ...maskOptions(privacy), clean: false }, vault };
+  const ctx: CalendarMaskContext = createCalendarMaskContext(vault, privacy);
   const restoreAnswer = (text: string) => restore(text, vault).text;
   return {
     name: "calendar",
@@ -286,16 +291,7 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
             },
           },
           async run(args, call) {
-            const parsed = proposeEventArgsSchema.safeParse(args);
-            if (!parsed.success) {
-              return { error: `Invalid event: ${describeIssues(parsed.error)}` };
-            }
-            const prepared = await prepareCreateEvent(
-              db,
-              userId,
-              parsed.data as Record<string, unknown>,
-              { timeZone },
-            );
+            const prepared = await prepareCreateEvent(db, userId, args, { timeZone, ctx });
             if ("error" in prepared) return prepared;
             const proposal = await createProposal(
               db,
