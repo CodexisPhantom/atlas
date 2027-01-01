@@ -146,7 +146,8 @@
 		complete_task: 'Complete task',
 		create_contact: 'Create contact',
 		edit_contact: 'Edit contact',
-		delete_contact: 'Delete contact'
+		delete_contact: 'Delete contact',
+		create_event: 'Create event'
 	};
 	const actionLabel = (actionType: string) =>
 		actionLabels[actionType] ?? actionType.replaceAll('_', ' ');

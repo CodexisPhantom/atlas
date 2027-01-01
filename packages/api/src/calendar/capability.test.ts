@@ -563,6 +563,129 @@ describe("calendar conflict tool", () => {
     expect(inside.warning).toBeUndefined();
   });
 
+  test("finds free slots around busy events, all-day blocks and weekends", async () => {
+    const busyId = crypto.randomUUID();
+    const transparentId = crypto.randomUUID();
+    const offsiteId = crypto.randomUUID();
+    await db.insert(calEvents).values([
+      {
+        id: busyId,
+        accountId,
+        calendarId,
+        externalId: busyId,
+        uid: busyId,
+        resourceHref: "https://example.test/free-busy.ics",
+        summary: "Busy",
+        status: "CONFIRMED",
+        start: new Date("2032-03-01T10:00:00Z"),
+        end: new Date("2032-03-01T11:00:00Z"),
+        allDay: false,
+        recurring: false,
+      },
+      {
+        id: transparentId,
+        accountId,
+        calendarId,
+        externalId: transparentId,
+        uid: transparentId,
+        resourceHref: "https://example.test/free-transparent.ics",
+        summary: "Free",
+        status: "CONFIRMED",
+        start: new Date("2032-03-01T09:00:00Z"),
+        end: new Date("2032-03-01T09:30:00Z"),
+        allDay: false,
+        transparent: true,
+        recurring: false,
+      },
+      {
+        id: offsiteId,
+        accountId,
+        calendarId,
+        externalId: offsiteId,
+        uid: offsiteId,
+        resourceHref: "https://example.test/free-offsite.ics",
+        summary: "Offsite",
+        status: "CONFIRMED",
+        start: new Date("2032-03-03T00:00:00Z"),
+        end: new Date("2032-03-04T00:00:00Z"),
+        allDay: true,
+        recurring: false,
+      },
+    ]);
+    const fetchSpy = spyOn(globalThis, "fetch");
+    try {
+      const utc = toolsFor("UTC");
+      const result = (await utc.find_free_slots!.run(
+        {
+          start: "2032-03-01",
+          end: "2032-03-07",
+          durationMinutes: 45,
+          dayStart: "09:00",
+          dayEnd: "12:00",
+        },
+        { id: "call-free", name: "find_free_slots", arguments: {} },
+      )) as {
+        slots: { start: string; end: string }[];
+        truncated: boolean;
+        warning?: string;
+      };
+      expect(result.truncated).toBe(false);
+      expect(result.slots).toEqual([
+        { start: "2032-03-01T09:00:00.000Z", end: "2032-03-01T09:45:00.000Z" },
+        { start: "2032-03-01T11:00:00.000Z", end: "2032-03-01T11:45:00.000Z" },
+        { start: "2032-03-02T09:00:00.000Z", end: "2032-03-02T09:45:00.000Z" },
+        { start: "2032-03-04T09:00:00.000Z", end: "2032-03-04T09:45:00.000Z" },
+        { start: "2032-03-05T09:00:00.000Z", end: "2032-03-05T09:45:00.000Z" },
+      ]);
+      expect(result.warning).toContain("outside the mirrored window");
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      const limited = (await utc.find_free_slots!.run(
+        { start: "2032-03-01", end: "2032-03-03", durationMinutes: 45, limit: 1 },
+        { id: "call-free-limited", name: "find_free_slots", arguments: {} },
+      )) as { slots: unknown[]; truncated: boolean };
+      expect(limited.truncated).toBe(true);
+      expect(limited.slots).toHaveLength(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("interprets free slot day windows in the caller time zone and validates options", async () => {
+    const zurich = toolsFor("Europe/Zurich");
+    const result = (await zurich.find_free_slots!.run(
+      {
+        start: "2032-04-05",
+        end: "2032-04-06",
+        durationMinutes: 30,
+        dayStart: "09:00",
+        dayEnd: "10:00",
+      },
+      { id: "call-free-tz", name: "find_free_slots", arguments: {} },
+    )) as { slots: { start: string; end: string }[] };
+    expect(result.slots).toEqual([
+      { start: "2032-04-05T07:00:00.000Z", end: "2032-04-05T07:30:00.000Z" },
+    ]);
+    expect(
+      await zurich.find_free_slots!.run(
+        { start: "2032-04-05", end: "2032-04-06", durationMinutes: 0 },
+        { id: "call-free-bad-duration", name: "find_free_slots", arguments: {} },
+      ),
+    ).toEqual({ error: expect.stringContaining("durationMinutes") });
+    expect(
+      await zurich.find_free_slots!.run(
+        {
+          start: "2032-04-05",
+          end: "2032-04-06",
+          durationMinutes: 30,
+          dayStart: "18:00",
+          dayEnd: "09:00",
+        },
+        { id: "call-free-bad-window", name: "find_free_slots", arguments: {} },
+      ),
+    ).toEqual({ error: expect.stringContaining("dayEnd must be after dayStart") });
+  });
+
   test("runs check_conflicts through the chat tool loop", async () => {
     let turn = 0;
     const seen: string[] = [];

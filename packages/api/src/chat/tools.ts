@@ -69,7 +69,7 @@ export function createChatTools({
   ): Promise<{ payload: Record<string, unknown> } | { error: string }> {
     const definition = registry.proposalType(actionType);
     if (!definition?.prepare) return { payload };
-    return definition.prepare(payload, { db, userId });
+    return definition.prepare(payload, { db, userId, timeZone });
   }
   const core: Tool[] = [
     {
