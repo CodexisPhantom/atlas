@@ -6,6 +6,7 @@
 	import FileTextIcon from 'phosphor-svelte/lib/FileText';
 	import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircle';
 	import WrenchIcon from 'phosphor-svelte/lib/Wrench';
+	import { proposalsOf } from '@atlas/api/chat/proposals';
 	import { resolveTimeZone } from '@atlas/api/time';
 	import * as Attachment from '#lib/components/ui/attachment/index.js';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
@@ -22,7 +23,6 @@
 
 	type ToolCallView = { name: string; arguments: unknown; result: unknown };
 	type MessageView = { id: number; role: 'user' | 'assistant'; content: string; toolCalls: ToolCallView[] };
-	type ProposalView = { id: string; actionType: string; summary: string; status: string };
 
 	const suggestions = [
 		'What needs my attention in my inbox?',
@@ -30,7 +30,6 @@
 		'Which approvals are waiting?'
 	];
 
-	const proposalTools = new Set(['create_proposal', 'edit_proposal', 'draft_mail_reply']);
 	const timeZone = resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 	let sessionId = $state<string | null>(page.url.searchParams.get('session'));
@@ -67,20 +66,6 @@
 			})
 			.catch((err: Error) => (error = err.message));
 	});
-
-	function proposalOf(call: ToolCallView): ProposalView | null {
-		if (!proposalTools.has(call.name)) return null;
-		const result = call.result;
-		if (!result || typeof result !== 'object') return null;
-		const row = result as Record<string, unknown>;
-		if (typeof row.id !== 'string' || typeof row.summary !== 'string') return null;
-		return {
-			id: row.id,
-			summary: row.summary,
-			actionType: typeof row.actionType === 'string' ? row.actionType : 'action',
-			status: typeof row.status === 'string' ? row.status : 'pending'
-		};
-	}
 
 	/** Sends one turn. `appendUser` is false only when the user turn is already on screen. */
 	async function send(text: string, appendUser = true) {
@@ -152,9 +137,7 @@
 				<MessageScroller.Viewport class="pr-1">
 					<MessageScroller.Content class="gap-4 pb-2">
 						{#each messages as message, index (message.id)}
-							{@const proposals = message.toolCalls
-								.map(proposalOf)
-								.filter((proposal): proposal is ProposalView => proposal !== null)}
+							{@const proposals = proposalsOf(message.toolCalls)}
 							<MessageScroller.Item
 								messageId={String(message.id)}
 								scrollAnchor={message.role === 'user'}

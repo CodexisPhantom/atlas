@@ -46,6 +46,8 @@ export type FindFreeSlotsOptions = {
   includeWeekends?: boolean;
   limit?: number;
   timeZone?: string;
+  /** Slots never start before this instant. */
+  notBefore?: Date;
 };
 
 type Clock = { hour: number; minute: number };
@@ -63,6 +65,7 @@ function parseClock(value: string | undefined, fallback: string): Clock | null {
 const minutesOf = (clock: Clock) => clock.hour * 60 + clock.minute;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const QUARTER_HOUR_MS = 15 * 60 * 1000;
 
 function daysBetweenKeys(startDate: string, endDate: string): number {
   return Math.round(
@@ -193,6 +196,13 @@ export async function findFreeSlots(
   };
 
   const includeWeekends = options.includeWeekends === true;
+  // Rounded up so a search made at 10:07 offers 10:15.
+  const earliest = options.notBefore
+    ? Math.max(
+        range.start.getTime(),
+        Math.ceil(options.notBefore.getTime() / QUARTER_HOUR_MS) * QUARTER_HOUR_MS,
+      )
+    : range.start.getTime();
   for (const key of keys) {
     if (truncated) break;
     if (!includeWeekends) {
@@ -202,7 +212,7 @@ export async function findFreeSlots(
     if (allDayBlocked.has(key)) continue;
     const dayWindowStart = calendarDateTimeToInstant(key, dayStart.hour, dayStart.minute, timeZone);
     const dayWindowEnd = calendarDateTimeToInstant(key, dayEnd.hour, dayEnd.minute, timeZone);
-    const from = Math.max(dayWindowStart.getTime(), range.start.getTime());
+    const from = Math.max(dayWindowStart.getTime(), earliest);
     const to = Math.min(dayWindowEnd.getTime(), range.end.getTime());
     if (to - from < durationMs) continue;
     const busy = busyForDay(events, from, to);

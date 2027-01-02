@@ -112,12 +112,15 @@ export type CalendarCapabilityOptions = {
   open?: (config: CalDavConnectionConfig) => Promise<CalDavConnector>;
   vault?: Vault;
   mailPrivacy?: MailPrivacyConfig;
+  /** Test seam for the instant before which no free slot is offered. */
+  now?: () => Date;
 };
 
 export function createCalendarCapability(options: CalendarCapabilityOptions): Capability {
   const vault = options.vault ?? new Vault();
   const privacy = options.mailPrivacy ?? HEADERS_ONLY;
   const ctx: CalendarMaskContext = createCalendarMaskContext(vault, privacy);
+  const now = options.now ?? (() => new Date());
   const restoreAnswer = (text: string) => restore(text, vault).text;
   return {
     name: "calendar",
@@ -188,7 +191,8 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               "Find free slots of a fixed length in the user's calendar mirror. Reads only the " +
               "local mirror, never the calendar provider. The period is half-open and date-only " +
               "values mean local midnight in the user's time zone. Slots fall inside the local day " +
-              "window on weekdays unless includeWeekends is true. Cancelled, transparent and " +
+              "window on weekdays unless includeWeekends is true, and never in the past. " +
+              "Cancelled, transparent and " +
               "declined events do not block a slot; all-day events block their whole day. The " +
               "mirror covers events from 30 days before now to 365 days after now, and the result " +
               "sets warning when the period extends outside that window. The result sets truncated " +
@@ -243,6 +247,7 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               includeWeekends: parsed.data.includeWeekends,
               limit: parsed.data.limit,
               timeZone,
+              notBefore: now(),
             });
           },
           restoreText: restoreAnswer,
@@ -255,7 +260,9 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               "the calendar until approval. Pass summary and start and end as ISO 8601. Date-only " +
               "start and end make an all-day event; date-times need a time zone. attendees can be " +
               "email addresses or contact names. It uses the account's primary calendar unless " +
-              "calendarId is given. Use find_free_slots first to pick a free period.",
+              "calendarId is given. Use find_free_slots first to pick a free period. The result " +
+              "lists the events that overlap the new one in conflicts: tell the user about each " +
+              "of them before they approve.",
             parameters: {
               type: "object",
               properties: {
@@ -305,7 +312,14 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               },
               registry,
             );
-            return createEventProposalView(proposal, ctx);
+            const { start, end } = prepared.payload;
+            const range = parseCalendarEventRange(start, end, timeZone);
+            if ("error" in range) return { error: range.error };
+            const { conflicts } = await findCalendarConflicts(db, userId, range);
+            return {
+              ...(await createEventProposalView(proposal, ctx)),
+              conflicts: await maskEvents(conflicts, ctx),
+            };
           },
           restoreText: restoreAnswer,
         },

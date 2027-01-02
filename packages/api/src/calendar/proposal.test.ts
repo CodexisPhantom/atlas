@@ -63,7 +63,12 @@ async function setup() {
   await syncCalendarAccount(db, key, account.id, userId, open, {
     now: new Date("2026-11-10T12:00:00Z"),
   });
-  const registry = createCapabilityRegistry({ db, encryptionKey: key, calOpen: open });
+  const registry = createCapabilityRegistry({
+    db,
+    encryptionKey: key,
+    calOpen: open,
+    now: () => new Date("2026-11-10T12:00:00Z"),
+  });
   const card = await createCardAccount(db, key, {
     userId,
     provider: "infomaniak",
@@ -189,6 +194,35 @@ describe("create_event proposal from chat", () => {
         .from(calEvents)
         .where(eq(calEvents.calendarId, proposal.payload.calendarId)),
     ).toHaveLength(beforeRetry.length);
+  });
+
+  test("plans a meeting from chat: find a slot, propose, approve, then see it as a conflict", async () => {
+    const { db, server, registry, tools } = await setup();
+    const day = { start: "2026-11-19", end: "2026-11-20" };
+    const search = { ...day, durationMinutes: 45 };
+    const slot = (await run(tools, "find_free_slots", search)).slots[0];
+
+    const proposal = await run(tools, "propose_create_event", {
+      summary: "Point projet",
+      ...slot,
+      attendees: ["Marie"],
+    });
+    expect(proposal).toMatchObject({ status: "pending", conflicts: [] });
+    await approveAndExecute(db, registry, proposal.id);
+    expect(server.created).toHaveLength(1);
+
+    const listed = await run(tools, "list_events", day);
+    expect(listed.events).toContainEqual(
+      expect.objectContaining({ summary: "Point projet", ...slot }),
+    );
+    const next = (await run(tools, "find_free_slots", search)).slots[0];
+    expect(next.start >= slot.end).toBe(true);
+
+    const clash = await run(tools, "propose_create_event", { summary: "Appel client", ...slot });
+    expect(clash.status).toBe("pending");
+    expect(clash.conflicts).toEqual([
+      expect.objectContaining({ summary: "Point projet", ...slot }),
+    ]);
   });
 
   test("a replayed chat tool call maps to the same proposal", async () => {
