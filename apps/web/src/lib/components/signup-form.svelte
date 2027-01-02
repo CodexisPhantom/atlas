@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { goto } from "$app/navigation";
 	import { createForm } from "@tanstack/svelte-form";
-	import CompassIcon from "phosphor-svelte/lib/Compass";
 	import WarningCircleIcon from "phosphor-svelte/lib/WarningCircle";
 	import type { HTMLAttributes } from "svelte/elements";
 	import { z } from "zod";
 	import { authClient } from "#lib/auth-client.js";
+	import AtlasMark from "#lib/components/atlas-mark.svelte";
 	import FormField from "#lib/components/form-field.svelte";
 	import * as Alert from "#lib/components/ui/alert/index.js";
 	import { Button } from "#lib/components/ui/button/index.js";
@@ -89,9 +89,7 @@
 		<FieldGroup>
 			<div class="flex flex-col items-center gap-2 text-center">
 				<a href="/" class="flex flex-col items-center gap-2 font-medium">
-					<div class="flex size-8 items-center justify-center rounded-md">
-						<CompassIcon class="size-6" aria-hidden="true" />
-					</div>
+					<AtlasMark />
 					<span class="sr-only">Atlas</span>
 				</a>
 				<h1 class="text-xl font-bold">Create your Atlas account</h1>

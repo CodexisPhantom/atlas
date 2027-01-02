@@ -1,0 +1,6 @@
+{
+  "default": "icon-desktop-tauri@2x.png",
+  "android_bg": "icon-android-background@2x.png",
+  "android_fg": "icon-android-foreground@2x.png",
+  "android_monochrome": "icon-android-monochrome@2x.png"
+}
