@@ -5,7 +5,6 @@
 	import CalendarBlankIcon from 'phosphor-svelte/lib/CalendarBlank';
 	import CaretUpDownIcon from 'phosphor-svelte/lib/CaretUpDown';
 	import ChatCircleIcon from 'phosphor-svelte/lib/ChatCircle';
-	import CompassIcon from 'phosphor-svelte/lib/Compass';
 	import ListChecksIcon from 'phosphor-svelte/lib/ListChecks';
 	import PlugsIcon from 'phosphor-svelte/lib/Plugs';
 	import SealCheckIcon from 'phosphor-svelte/lib/SealCheck';
@@ -14,6 +13,7 @@
 	import TrayIcon from 'phosphor-svelte/lib/Tray';
 	import { toast } from 'svelte-sonner';
 	import { authClient } from '#lib/auth-client.js';
+	import AtlasMark from '#lib/components/atlas-mark.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
@@ -83,11 +83,7 @@
 				<Sidebar.MenuButton size="lg">
 					{#snippet child({ props })}
 						<a href="/dashboard" {...props}>
-							<div
-								class="flex aspect-square size-8 items-center justify-center bg-primary text-primary-foreground"
-							>
-								<CompassIcon />
-							</div>
+							<AtlasMark class="p-1" />
 							<span class="font-heading text-base font-medium">Atlas</span>
 						</a>
 					{/snippet}
