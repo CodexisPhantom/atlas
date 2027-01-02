@@ -112,12 +112,15 @@ export type CalendarCapabilityOptions = {
   open?: (config: CalDavConnectionConfig) => Promise<CalDavConnector>;
   vault?: Vault;
   mailPrivacy?: MailPrivacyConfig;
+  /** Test seam for the instant before which no free slot is offered. */
+  now?: () => Date;
 };
 
 export function createCalendarCapability(options: CalendarCapabilityOptions): Capability {
   const vault = options.vault ?? new Vault();
   const privacy = options.mailPrivacy ?? HEADERS_ONLY;
   const ctx: CalendarMaskContext = createCalendarMaskContext(vault, privacy);
+  const now = options.now ?? (() => new Date());
   const restoreAnswer = (text: string) => restore(text, vault).text;
   return {
     name: "calendar",
@@ -188,7 +191,8 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               "Find free slots of a fixed length in the user's calendar mirror. Reads only the " +
               "local mirror, never the calendar provider. The period is half-open and date-only " +
               "values mean local midnight in the user's time zone. Slots fall inside the local day " +
-              "window on weekdays unless includeWeekends is true. Cancelled, transparent and " +
+              "window on weekdays unless includeWeekends is true, and never in the past. " +
+              "Cancelled, transparent and " +
               "declined events do not block a slot; all-day events block their whole day. The " +
               "mirror covers events from 30 days before now to 365 days after now, and the result " +
               "sets warning when the period extends outside that window. The result sets truncated " +
@@ -243,6 +247,7 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               includeWeekends: parsed.data.includeWeekends,
               limit: parsed.data.limit,
               timeZone,
+              notBefore: now(),
             });
           },
           restoreText: restoreAnswer,

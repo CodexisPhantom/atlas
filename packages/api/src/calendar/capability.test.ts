@@ -78,8 +78,13 @@ beforeAll(async () => {
   tools = toolsFor("Europe/Zurich");
 });
 
-function toolsFor(timeZone: string, id = userId): Record<string, Tool> {
-  const registry = createCapabilityRegistry({ db, encryptionKey: key, vault });
+function toolsFor(
+  timeZone: string,
+  id = userId,
+  // Fixed before every date searched here, because slot search skips the past.
+  now = new Date("2026-01-01T00:00:00Z"),
+): Record<string, Tool> {
+  const registry = createCapabilityRegistry({ db, encryptionKey: key, vault, now: () => now });
   const list = createChatTools({
     db,
     userId: id,
@@ -763,6 +768,20 @@ describe("calendar free slot edge cases", () => {
     });
     return id;
   }
+
+  test("never offers a slot that already started", async () => {
+    const find = toolsFor("UTC", userId, new Date("2032-06-07T10:07:00Z")).find_free_slots!;
+    const search = async (start: string, end: string) =>
+      (await find.run({ start, end, durationMinutes: 30 }, freeCall("call-free-past"))) as {
+        slots: { start: string; end: string }[];
+      };
+
+    expect((await search("2032-06-07", "2032-06-09")).slots).toEqual([
+      { start: "2032-06-07T10:15:00.000Z", end: "2032-06-07T10:45:00.000Z" },
+      { start: "2032-06-08T09:00:00.000Z", end: "2032-06-08T09:30:00.000Z" },
+    ]);
+    expect((await search("2032-06-01", "2032-06-05")).slots).toEqual([]);
+  });
 
   test("includes weekends only when asked", async () => {
     const weekdays = (await utc().find_free_slots!.run(

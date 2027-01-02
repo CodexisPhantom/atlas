@@ -22,7 +22,7 @@ export type CapabilityOptions = {
   embedder?: Embedder | null;
   mailPrivacy?: MailPrivacyConfig;
   vault?: Vault;
-  /** Test seam for relative dates read by task tools. */
+  /** Test seam for relative dates read by task and calendar tools. */
   now?: () => Date;
   /** Test seam for CardDAV writes executed from the contacts capability. */
   cardOpen?: (config: CardConnectionConfig) => Promise<CardConnector>;
@@ -39,6 +39,7 @@ export function createCapabilityRegistry(options: CapabilityOptions) {
       db: options.db,
       encryptionKey: options.encryptionKey,
       open: options.calOpen,
+      now: options.now,
       mailPrivacy: options.mailPrivacy,
       vault: options.vault,
     }),
