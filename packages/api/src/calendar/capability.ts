@@ -260,7 +260,9 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               "the calendar until approval. Pass summary and start and end as ISO 8601. Date-only " +
               "start and end make an all-day event; date-times need a time zone. attendees can be " +
               "email addresses or contact names. It uses the account's primary calendar unless " +
-              "calendarId is given. Use find_free_slots first to pick a free period.",
+              "calendarId is given. Use find_free_slots first to pick a free period. The result " +
+              "lists the events that overlap the new one in conflicts: tell the user about each " +
+              "of them before they approve.",
             parameters: {
               type: "object",
               properties: {
@@ -310,7 +312,14 @@ export function createCalendarCapability(options: CalendarCapabilityOptions): Ca
               },
               registry,
             );
-            return createEventProposalView(proposal, ctx);
+            const { start, end } = prepared.payload;
+            const range = parseCalendarEventRange(start, end, timeZone);
+            if ("error" in range) return { error: range.error };
+            const { conflicts } = await findCalendarConflicts(db, userId, range);
+            return {
+              ...(await createEventProposalView(proposal, ctx)),
+              conflicts: await maskEvents(conflicts, ctx),
+            };
           },
           restoreText: restoreAnswer,
         },
